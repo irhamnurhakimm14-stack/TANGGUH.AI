@@ -10,12 +10,22 @@ except Exception:  # pragma: no cover
     pass
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
+
+# Pada lingkungan serverless Vercel, filesystem bersifat read-only kecuali /tmp
+if os.getenv("VERCEL"):
+    DATA_DIR = Path("/tmp/data")
+    UPLOAD_DIR = Path("/tmp/uploads")
+    DB_PATH = DATA_DIR / "tangguh.sqlite3"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+else:
+    DATA_DIR = ROOT / "data"
+    UPLOAD_DIR = ROOT / "uploads"
+    DB_PATH = DATA_DIR / "tangguh.sqlite3"
+
 RAW_DIR = DATA_DIR / "raw"
 DATASET_DIR = DATA_DIR / "dataset"
 MODEL_DIR = ROOT / "models"
-UPLOAD_DIR = ROOT / "uploads"
-DB_PATH = DATA_DIR / "tangguh.sqlite3"
 
 # Kode provinsi pada 2 digit pertama NIK. Sumatera Barat = 13.
 ALLOWED_NIK_PROVINCE = ("13",)

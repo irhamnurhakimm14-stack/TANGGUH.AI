@@ -117,7 +117,28 @@ Membuat 12 laporan fiktif mencakup: pasangan tumpang tindih, lokasi belum meneri
 python run.py          # buka http://127.0.0.1:5000
 ```
 
-## 7. Pembagian kerja bertiga + alur GitHub
+## 7. Deployment Vercel & Database Terpusat (Cloud)
+
+Aplikasi TANGGUH.AI telah dilengkapi konfigurasi serverless Vercel (`vercel.json` dan `api/index.py`) serta dukungan database terpusat (PostgreSQL):
+
+### Menghubungkan ke Database Terpusat (Supabase / Neon.tech / PostgreSQL)
+1. Buat database PostgreSQL gratis di [Supabase](https://supabase.com) atau [Neon](https://neon.tech).
+2. Salin *Connection URI* database Anda, contoh:
+   ```text
+   DATABASE_URL=postgresql://postgres.xxx:password@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres
+   ```
+3. Masukkan `DATABASE_URL` ke:
+   - **Lokal:** File `.env` (otomatis dibaca oleh sistem).
+   - **Vercel:** Dashboard Proyek $\rightarrow$ **Settings** $\rightarrow$ **Environment Variables** $\rightarrow$ Tambahkan `DATABASE_URL`.
+4. Tabel dan akun demo otomatis dimigrasi dan diinisialisasi saat aplikasi pertama kali berjalan.
+5. Bila `DATABASE_URL` tidak disetel, aplikasi otomatis memakai SQLite lokal (`data/tangguh.sqlite3`).
+
+### Deploy ke Vercel
+1. Hubungkan repository GitHub ini (`https://github.com/itsnai/TANGGUH.AI`) ke akun [Vercel](https://vercel.com).
+2. Di Vercel, framework otomatis mendeteksi konfigurasi `vercel.json` (`@vercel/python`).
+3. Seluruh navigasi internal antar halaman terhubung mulus tanpa error 404 melalui URL rewrite.
+
+## 8. Pembagian kerja bertiga + alur GitHub
 
 | Orang | Tanggung jawab | File utama |
 |---|---|---|

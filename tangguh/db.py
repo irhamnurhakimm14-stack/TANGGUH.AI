@@ -52,27 +52,144 @@ CREATE TABLE IF NOT EXISTS users (
 """
 
 
+class PgRowAdapter:
+    """Wrapper untuk baris PostgreSQL agar mendukung akses kunci nama (row['col']) maupun indeks angka (row[0])."""
+    def __init__(self, d: dict, keys: list):
+        self._d = d
+        self._keys = keys
+
+    def __getitem__(self, item):
+        if isinstance(item, int):
+            return self._d[self._keys[item]]
+        return self._d[item]
+
+    def get(self, key, default=None):
+        return self._d.get(key, default)
+
+    def keys(self):
+        return self._d.keys()
+
+    def values(self):
+        return self._d.values()
+
+    def items(self):
+        return self._d.items()
+
+    def __contains__(self, key):
+        return key in self._d
+
+    def __iter__(self):
+        return iter(self._d)
+
+    def __repr__(self):
+        return repr(self._d)
+
+
+class PgCursorAdapter:
+    def __init__(self, raw_cur):
+        self._cur = raw_cur
+        self.lastrowid = None
+
+    def execute(self, sql, params=None):
+        p_sql = sql.replace("?", "%s")
+        p_sql = p_sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+        
+        # Tangkap lastrowid untuk INSERT pada aid_records atau users
+        if p_sql.strip().upper().startswith("INSERT INTO") and "RETURNING" not in p_sql.upper():
+            p_sql = p_sql.rstrip(";") + " RETURNING id;"
+            if params is not None:
+                self._cur.execute(p_sql, params)
+            else:
+                self._cur.execute(p_sql)
+            row = self._cur.fetchone()
+            if row:
+                self.lastrowid = row[0] if isinstance(row, (list, tuple)) else row.get("id")
+            return self
+
+        if params is not None:
+            self._cur.execute(p_sql, params)
+        else:
+            self._cur.execute(p_sql)
+        return self
+
+    def fetchone(self):
+        r = self._cur.fetchone()
+        if r is None:
+            return None
+        if isinstance(r, dict):
+            return PgRowAdapter(r, list(r.keys()))
+        return r
+
+    def fetchall(self):
+        rows = self._cur.fetchall()
+        if not rows:
+            return []
+        if isinstance(rows[0], dict):
+            keys = list(rows[0].keys())
+            return [PgRowAdapter(r, keys) for r in rows]
+        return rows
+
+
+class PgConnectionAdapter:
+    def __init__(self, raw_con):
+        self._con = raw_con
+
+    def cursor(self):
+        return PgCursorAdapter(self._con.cursor())
+
+    def execute(self, sql, params=None):
+        if "PRAGMA table_info" in sql:
+            table_name = sql.split("(")[1].split(")")[0].strip()
+            cur = self._con.cursor()
+            cur.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+                (table_name,)
+            )
+            cols = cur.fetchall()
+            class FakeColResult:
+                def __init__(self, rows):
+                    self._rows = [(0, c["column_name"]) for c in rows]
+                def fetchall(self):
+                    return self._rows
+            return FakeColResult(cols)
+
+        cur = PgCursorAdapter(self._con.cursor())
+        cur.execute(sql, params)
+        return cur
+
+    def executescript(self, script):
+        for stmt in script.split(";"):
+            stmt = stmt.strip()
+            if stmt:
+                self.execute(stmt)
+
+    def commit(self):
+        self._con.commit()
+
+    def close(self):
+        self._con.close()
+
+
 @contextmanager
 def connect():
     """Koneksi database dual-mode.
     Default lokal: SQLite (config.DB_PATH, tanpa instalasi, gratis).
-    Produksi/Vercel: Menggunakan DATABASE_URL bila disetel di environment."""
+    Produksi/Vercel: Menggunakan DATABASE_URL (PostgreSQL) bila disetel di environment."""
     if DATABASE_URL and (DATABASE_URL.startswith("postgresql://") or DATABASE_URL.startswith("postgres://")):
-        # Mode PostgreSQL bila DATABASE_URL disetel di Vercel/Cloud
         try:
             import psycopg2
             from psycopg2.extras import RealDictCursor
             url = DATABASE_URL.replace("postgres://", "postgresql://", 1)
-            con = psycopg2.connect(url, cursor_factory=RealDictCursor)
+            raw_con = psycopg2.connect(url, cursor_factory=RealDictCursor)
+            adapter = PgConnectionAdapter(raw_con)
             try:
-                yield con
-                con.commit()
+                yield adapter
+                adapter.commit()
             finally:
-                con.close()
+                adapter.close()
             return
-        except ImportError:
-            # Bila psycopg2 belum terpasang di environment lokal, fallback aman ke SQLite
-            pass
+        except Exception as _err:
+            print(f"[Database Error]: Gagal menghubungkan ke DATABASE_URL ({_err}), beralih ke SQLite lokal.")
 
     # Mode default SQLite
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)

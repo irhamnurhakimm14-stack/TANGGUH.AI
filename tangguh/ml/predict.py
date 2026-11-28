@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 import warnings
 from functools import lru_cache
 from pathlib import Path
@@ -43,9 +45,15 @@ def _load():
         clip_name = bundle.get("clip_name", "openai/clip-vit-base-patch32")
         conf_min = float(bundle.get("confidence_min", CONFIDENCE_MIN))
 
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
         dev = "cuda" if torch.cuda.is_available() else "cpu"
-        proc = CLIPProcessor.from_pretrained(clip_name)
-        clip = CLIPModel.from_pretrained(clip_name).to(dev).eval()
+        try:
+            proc = CLIPProcessor.from_pretrained(clip_name, local_files_only=True)
+            clip = CLIPModel.from_pretrained(clip_name, local_files_only=True).to(dev).eval()
+        except Exception:
+            proc = CLIPProcessor.from_pretrained(clip_name)
+            clip = CLIPModel.from_pretrained(clip_name).to(dev).eval()
 
         return clf, classes, clip, proc, dev, conf_min
     except Exception as e:

@@ -428,7 +428,7 @@ def calculate_urgency_score(report: dict, aid_records: list[dict] | None = None)
     elif status_bantuan == "sebagian":
         poin_bantuan = 1
         ket_bantuan = "Lokasi baru menerima sebagian bantuan, kebutuhan lain masih mendesak"
-    elif status_bantuan == "terpenuhi":
+    elif status_bantuan in ("terpenuhi", "cukup"):
         poin_bantuan = 0
         ket_bantuan = "Seluruh kebutuhan pokok utama dilaporkan telah terpenuhi"
     else:
@@ -470,6 +470,48 @@ def calculate_urgency_score(report: dict, aid_records: list[dict] | None = None)
 # -------------------------------------------------------------------------
 # 4. Pemeriksaan Komprehensif Berbasis Aturan (Full Evaluation)
 # -------------------------------------------------------------------------
+
+def validate_aid_consistency(
+    status_bantuan: str,
+    kebutuhan_mendesak: list[str],
+    aid_records: list[dict],
+) -> list[dict[str, Any]]:
+    """Memeriksa konsistensi logis pengisian data bantuan dan kebutuhan saat pengiriman laporan.
+    PENTING: Seluruh temuan bersifat PERINGATAN (warning), bukan penolakan otomatis."""
+    findings = []
+    st = (status_bantuan or "belum").strip().lower()
+    has_aids = bool(aid_records and len(aid_records) > 0)
+    has_needs = bool(kebutuhan_mendesak and len(kebutuhan_mendesak) > 0)
+
+    # 1. Status 'belum' tapi ada rincian bantuan
+    if st == "belum" and has_aids:
+        findings.append(rule_result(
+            kode="STATUS_BELUM_TETAPI_ADA_BANTUAN",
+            tingkat="warning",
+            pesan="Status bantuan dicatat 'Belum menerima bantuan', namun terdapat rincian bantuan yang dicatat. Mohon periksa kembali.",
+            bukti={"status_bantuan": st, "jumlah_bantuan_tercatat": len(aid_records)},
+        ))
+
+    # 2. Status 'cukup' tapi masih mencentang kebutuhan mendesak
+    if st in ("cukup", "terpenuhi") and has_needs:
+        findings.append(rule_result(
+            kode="STATUS_CUKUP_TETAPI_ADA_KEBUTUHAN",
+            tingkat="warning",
+            pesan="Status bantuan dicatat 'Cukup / Terpenuhi', namun masih ada kebutuhan mendesak yang dicentang. Mohon periksa kembali.",
+            bukti={"status_bantuan": st, "kebutuhan_mendesak": kebutuhan_mendesak},
+        ))
+
+    # 3. Status 'sebagian' atau 'cukup' tanpa rincian bantuan
+    if st in ("sebagian", "cukup", "terpenuhi") and not has_aids:
+        findings.append(rule_result(
+            kode="STATUS_DIBANTU_TANPA_RINCIAN",
+            tingkat="warning",
+            pesan="Status bantuan dicatat 'Menerima sebagian / Cukup', namun belum ada rincian catatan bantuan yang dilampirkan.",
+            bukti={"status_bantuan": st, "jumlah_bantuan_tercatat": 0},
+        ))
+
+    return findings
+
 
 def evaluate_aid_and_urgency(
     report: dict,

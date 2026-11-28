@@ -17,14 +17,14 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
-from tangguh import config, db, llm, rules
+from tangguh import config, db, llm, rules, bantuan_rules
 from tangguh.ml import predict
 
 ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 KABUPATEN = "Nasional / Seluruh Indonesia"
 FIELDS = (
     "nama", "nik", "no_kk", "provinsi", "kabupaten", "kecamatan", "desa", "dusun", "rt_rw",
-    "koordinat", "deskripsi", "nagari", "jorong"
+    "koordinat", "deskripsi", "nagari", "jorong", "status_bantuan", "deskripsi_kebutuhan"
 )
 
 # Label singkat untuk kode temuan pemeriksaan data
@@ -37,6 +37,10 @@ ISSUE_LABEL = {
     "DUP_NIK": "Duplikasi data (NIK sama)", "DUP_KK": "Duplikasi data (No. KK sama)", "DUP_NAMA": "Duplikasi data (nama mirip)",
     "DUP_LOKASI": "Duplikasi data (lokasi & deskripsi mirip)", "DUP_FOTO": "Duplikasi data (foto identik)",
     "AI_TIDAK_YAKIN": "AI tidak yakin",
+    "STATUS_BELUM_TETAPI_ADA_BANTUAN": "Status 'belum' tapi ada catatan bantuan",
+    "STATUS_CUKUP_TETAPI_ADA_KEBUTUHAN": "Status 'cukup' tapi masih ada kebutuhan mendesak",
+    "STATUS_DIBANTU_TANPA_RINCIAN": "Status dibantu tanpa rincian bantuan",
+    "OVERLAP_BANTUAN": "Potensi Tumpang Tindih – Perlu Verifikasi",
 }
 
 STATUS_LABEL = {
@@ -368,7 +372,15 @@ def create_app():
             if did and not draft:
                 abort(404)
             f = {k: (draft or {}).get(k) or "" for k in FIELDS}
-            f.update(draft_id=draft["id"] if draft else "", foto=draft["foto"] if draft else None)
+            f.update(
+                draft_id=draft["id"] if draft else "",
+                foto=draft["foto"] if draft else None,
+                kebutuhan_mendesak=draft.get("kebutuhan_mendesak") or [] if draft else [],
+                kelompok_rentan=draft.get("kelompok_rentan") or [] if draft else [],
+                status_bantuan=draft.get("status_bantuan") or "belum" if draft else "belum",
+                deskripsi_kebutuhan=draft.get("deskripsi_kebutuhan") or "" if draft else "",
+                aid_records=db.list_aid_records(report_id=draft["id"]) if draft else [],
+            )
             return render_template("input.html", f=f)
 
         f = {k: (request.form.get(k) or "").strip() for k in FIELDS}
@@ -387,7 +399,48 @@ def create_app():
         if not f.get("kabupaten") and f.get("nagari"):
             f["kabupaten"] = "Kabupaten Solok"
 
-        ctx = {**f, "draft_id": draft["id"] if draft else "", "foto": draft["foto"] if draft else None}
+        # Parsing kebutuhan mendesak, kelompok rentan, status bantuan & riwayat bantuan
+        kebutuhan_mendesak = request.form.getlist("kebutuhan_mendesak")
+        kelompok_rentan = request.form.getlist("kelompok_rentan")
+        status_bantuan = (request.form.get("status_bantuan") or f.get("status_bantuan") or "belum").strip().lower()
+        deskripsi_kebutuhan = (request.form.get("deskripsi_kebutuhan") or f.get("deskripsi_kebutuhan") or "").strip()
+
+        aid_sumbers = request.form.getlist("aid_sumber[]") or request.form.getlist("aid_sumber")
+        aid_namas = request.form.getlist("aid_nama_pemberi[]") or request.form.getlist("aid_nama_pemberi")
+        aid_jeniss = request.form.getlist("aid_jenis[]") or request.form.getlist("aid_jenis")
+        aid_tanggals = request.form.getlist("aid_tanggal[]") or request.form.getlist("aid_tanggal")
+        aid_jumlahs = request.form.getlist("aid_jumlah[]") or request.form.getlist("aid_jumlah")
+
+        aid_records_input = []
+        for i in range(len(aid_jeniss)):
+            j = (aid_jeniss[i] or "").strip()
+            s = (aid_sumbers[i] if i < len(aid_sumbers) else "tidak_diketahui").strip()
+            np = (aid_namas[i] if i < len(aid_namas) else "").strip()
+            tgl = (aid_tanggals[i] if i < len(aid_tanggals) else "").strip()
+            jml = (aid_jumlahs[i] if i < len(aid_jumlahs) else "").strip()
+            if j or np or jml or tgl:
+                sumber_str = f"{s.capitalize()}: {np}" if np else s.capitalize()
+                aid_records_input.append({
+                    "jenis_bantuan": j or "bantuan",
+                    "jumlah": jml,
+                    "sumber": sumber_str,
+                    "sumber_kategori": s,
+                    "nama_pemberi": np,
+                    "tanggal_diterima": tgl,
+                    "keterangan": f"Pemberi: {np}" if np else "",
+                    "status_verifikasi": "menunggu_verifikasi",
+                })
+
+        ctx = {
+            **f,
+            "draft_id": draft["id"] if draft else "",
+            "foto": draft["foto"] if draft else None,
+            "kebutuhan_mendesak": kebutuhan_mendesak,
+            "kelompok_rentan": kelompok_rentan,
+            "status_bantuan": status_bantuan,
+            "deskripsi_kebutuhan": deskripsi_kebutuhan,
+            "aid_records": aid_records_input,
+        }
         aksi = request.form.get("aksi", "kirim")
 
         if aksi != "draft" and not request.form.get("setuju"):
@@ -401,38 +454,119 @@ def create_app():
 
         # ---- simpan sebagai draft: tanpa validasi, boleh belum lengkap
         if aksi == "draft":
-            if not any(f.values()) and not foto_name:
+            if not any(f.values()) and not foto_name and not aid_records_input and not kebutuhan_mendesak:
                 flash("Isi minimal satu kolom sebelum menyimpan draft.", "error")
                 return render_template("input.html", f=ctx), 400
-            rec = {**f, "foto": foto_name}
+
+            urgency_draft = bantuan_rules.calculate_urgency_score({
+                **f,
+                "kerusakan_final": None,
+                "kebutuhan_mendesak": kebutuhan_mendesak,
+                "kelompok_rentan": kelompok_rentan,
+                "status_bantuan": status_bantuan,
+            }, aid_records=aid_records_input)
+
+            rec = {
+                **f,
+                "foto": foto_name,
+                "kebutuhan_mendesak": kebutuhan_mendesak,
+                "kelompok_rentan": kelompok_rentan,
+                "status_bantuan": status_bantuan,
+                "deskripsi_kebutuhan": deskripsi_kebutuhan,
+                "skor_urgensi": urgency_draft["skor"],
+                "faktor_urgensi_json": urgency_draft["faktor"],
+                "kebutuhan_belum_terpenuhi": urgency_draft["unmet_needs"],
+                "petugas_nama": session.get("nama") or session.get("username") or "",
+            }
             if draft:
                 db.update_report(draft["id"], rec, [], "belum_diperiksa", "draft")
                 rid = draft["id"]
+                for old_aid in db.list_aid_records(report_id=rid):
+                    db.delete_aid_record(old_aid["id"])
             else:
                 rid = db.insert_report({**rec, "status": "draft"}, [], "belum_diperiksa")
+
+            for ar in aid_records_input:
+                db.insert_aid_record(
+                    report_id=rid,
+                    jenis_bantuan=ar["jenis_bantuan"],
+                    jumlah=ar.get("jumlah", ""),
+                    sumber=ar.get("sumber", ""),
+                    tanggal_diterima=ar.get("tanggal_diterima", ""),
+                    keterangan=ar.get("keterangan", ""),
+                    status_verifikasi="menunggu_verifikasi",
+                )
+
             flash(f"Draft {rid} tersimpan. Belum dikirim; lanjutkan kapan saja dari menu Draft.", "ok")
             return redirect(url_for("drafts", saved=draft["id"] if draft else "baru"))
 
         # ---- kirim: 1) pemeriksaan data otomatis  2) klasifikasi foto (CNN)
-        rec = {**f, "foto": foto_name, "id": draft["id"] if draft else None}
+        rec = {
+            **f,
+            "foto": foto_name,
+            "id": draft["id"] if draft else None,
+            "kebutuhan_mendesak": kebutuhan_mendesak,
+            "kelompok_rentan": kelompok_rentan,
+            "status_bantuan": status_bantuan,
+            "deskripsi_kebutuhan": deskripsi_kebutuhan,
+            "petugas_nama": session.get("nama") or session.get("username") or "",
+        }
         required = {
             **rules.DEFAULT_REQUIRED,
             "deskripsi": "Deskripsi kerusakan",
             "foto": "Foto kerusakan"
         }
         issues = rules.validate_record(rec, existing=db.list_reports(), required=required)
+
+        # Validasi konsistensi bantuan (Rule-Based warning: peringatan kuning, tidak pernah menolak)
+        consistency_warnings = bantuan_rules.validate_aid_consistency(status_bantuan, kebutuhan_mendesak, aid_records_input)
+        for cw in consistency_warnings:
+            issues.append({
+                "code": cw["kode"],
+                "level": cw["tingkat"],
+                "field": "status_bantuan",
+                "message": cw["pesan"],
+                "ref_id": None,
+            })
+
         ai = predict.predict_image(config.UPLOAD_DIR / foto_name) if foto_name else None
         if ai and ai["status"] == "tidak_yakin":
             issues.append(rules.issue("AI_TIDAK_YAKIN", "warning", "foto",
                                       "AI tidak yakin dengan klasifikasi foto ini; periksa manual."))
         rec["kerusakan_ai"] = ai["label"] if ai else None
         rec["ai_confidence"] = ai["confidence"] if ai else None
+
+        # Evaluasi Skor Urgensi Transparan
+        urgency_eval = bantuan_rules.calculate_urgency_score({
+            **rec,
+            "kerusakan_final": rec.get("kerusakan_ai"),
+            "kebutuhan_mendesak": kebutuhan_mendesak,
+            "kelompok_rentan": kelompok_rentan,
+            "status_bantuan": status_bantuan,
+        }, aid_records=aid_records_input)
+        rec["skor_urgensi"] = urgency_eval["skor"]
+        rec["faktor_urgensi_json"] = urgency_eval["faktor"]
+        rec["kebutuhan_belum_terpenuhi"] = urgency_eval["unmet_needs"]
+
         rstatus = rules.status_from_issues(issues)
         if draft:
             db.update_report(draft["id"], rec, issues, rstatus, "menunggu")
             rid = draft["id"]
+            for old_aid in db.list_aid_records(report_id=rid):
+                db.delete_aid_record(old_aid["id"])
         else:
             rid = db.insert_report(rec, issues, rstatus)
+
+        for ar in aid_records_input:
+            db.insert_aid_record(
+                report_id=rid,
+                jenis_bantuan=ar["jenis_bantuan"],
+                jumlah=ar.get("jumlah", ""),
+                sumber=ar.get("sumber", ""),
+                tanggal_diterima=ar.get("tanggal_diterima", ""),
+                keterangan=ar.get("keterangan", ""),
+                status_verifikasi="menunggu_verifikasi",
+            )
 
         dups = [i for i in issues if i["code"].startswith("DUP_")]
         if dups:

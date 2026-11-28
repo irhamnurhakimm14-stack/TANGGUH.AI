@@ -64,8 +64,135 @@
   <small id="gpsStatus" style="color:var(--mute);font-size:11px;display:block;margin-top:2px"></small>
 </div>
 
-<label>Deskripsi Kerusakan *</label>
+<label>Deskripsi Kerusakan Bangunan *</label>
 <textarea name="deskripsi" required placeholder="Jelaskan jenis bangunan, bagian yang rusak (atap, dinding, fondasi), dan kondisi kerusakan yang terlihat...">{{ f.deskripsi }}</textarea>
+
+<!-- Bagian Kondisi dan Urgensi Pascabencana -->
+<div style="margin-top:16px;padding-top:12px;border-top:1px dashed var(--line)">
+  <h3 style="margin:0 0 10px;font-size:15px;color:var(--teal)">Kondisi &amp; Urgensi Pascabencana</h3>
+  
+  <label style="margin-top:6px">Kebutuhan Mendesak Saat Ini</label>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));gap:8px;background:#f8fbfa;padding:10px;border-radius:8px;border:1px solid var(--line)">
+    {% set km = f.kebutuhan_mendesak or [] %}
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kebutuhan_mendesak" value="air_bersih" style="width:auto" {% if 'air_bersih' in km or 'air' in km %}checked{% endif %}>
+      Air Bersih
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kebutuhan_mendesak" value="makanan" style="width:auto" {% if 'makanan' in km or 'pangan' in km %}checked{% endif %}>
+      Makanan / Sembako
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kebutuhan_mendesak" value="hunian" style="width:auto" {% if 'hunian' in km or 'tenda' in km %}checked{% endif %}>
+      Hunian / Tenda
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kebutuhan_mendesak" value="kesehatan" style="width:auto" {% if 'kesehatan' in km or 'obat' in km %}checked{% endif %}>
+      Layanan Kesehatan
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kebutuhan_mendesak" value="pakaian" style="width:auto" {% if 'pakaian' in km or 'selimut' in km %}checked{% endif %}>
+      Pakaian &amp; Selimut
+    </label>
+  </div>
+
+  <label style="margin-top:14px">Kelompok Rentan dalam Keluarga</label>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:8px;background:#f8fbfa;padding:10px;border-radius:8px;border:1px solid var(--line)">
+    {% set kr = f.kelompok_rentan or [] %}
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kelompok_rentan" value="balita" style="width:auto" {% if 'balita' in kr %}checked{% endif %}>
+      Balita / Bayi
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kelompok_rentan" value="lansia" style="width:auto" {% if 'lansia' in kr %}checked{% endif %}>
+      Lanjut Usia (Lansia)
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kelompok_rentan" value="ibu_hamil" style="width:auto" {% if 'ibu_hamil' in kr or 'hamil' in kr %}checked{% endif %}>
+      Ibu Hamil / Menyusui
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kelompok_rentan" value="disabilitas" style="width:auto" {% if 'disabilitas' in kr %}checked{% endif %}>
+      Disabilitas
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="kelompok_rentan" value="terluka" style="width:auto" {% if 'terluka' in kr or 'luka' in kr %}checked{% endif %}>
+      Korban Terluka
+    </label>
+  </div>
+
+  <label style="margin-top:14px">Deskripsi Kondisi &amp; Kebutuhan Tambahan (Opsional)</label>
+  <textarea name="deskripsi_kebutuhan" style="min-height:60px" placeholder="Jelaskan kebutuhan khusus atau kondisi warga terdampak...">{{ f.deskripsi_kebutuhan or '' }}</textarea>
+</div>
+
+<!-- Bagian Status & Riwayat Bantuan -->
+<div style="margin-top:16px;padding-top:12px;border-top:1px dashed var(--line)">
+  <h3 style="margin:0 0 10px;font-size:15px;color:var(--teal)">Status &amp; Riwayat Bantuan</h3>
+
+  <label>Status Bantuan Saat Ini *</label>
+  {% set sb = f.status_bantuan or 'belum' %}
+  <div style="display:flex;flex-wrap:wrap;gap:12px;background:#f8fbfa;padding:10px;border-radius:8px;border:1px solid var(--line)">
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="radio" name="status_bantuan" value="belum" style="width:auto" {% if sb == 'belum' %}checked{% endif %}>
+      Belum menerima bantuan
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="radio" name="status_bantuan" value="sebagian" style="width:auto" {% if sb == 'sebagian' %}checked{% endif %}>
+      Sudah menerima sebagian bantuan
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="radio" name="status_bantuan" value="cukup" style="width:auto" {% if sb in ('cukup', 'terpenuhi') %}checked{% endif %}>
+      Kebutuhan sudah cukup / terpenuhi
+    </label>
+    <label style="font-weight:400;margin:0;font-size:13px;display:flex;align-items:center;gap:6px">
+      <input type="radio" name="status_bantuan" value="tidak_tahu" style="width:auto" {% if sb == 'tidak_tahu' %}checked{% endif %}>
+      Tidak tahu / Belum terkonfirmasi
+    </label>
+  </div>
+
+  <div style="margin-top:14px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <label style="margin:0">Riwayat Bantuan yang Pernah Diterima</label>
+      <button type="button" class="btn sec" style="padding:4px 10px;font-size:12px" onclick="tambahBarisBantuan()">+ Tambah Baris Bantuan</button>
+    </div>
+    <div id="aid-rows" style="display:flex;flex-direction:column;gap:8px">
+      {% for aid in f.aid_records or [] %}
+      <div class="aid-row" style="background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr auto;gap:8px;align-items:center">
+        <div>
+          <small style="color:var(--mute);display:block;font-size:11px">Pemberi</small>
+          <select name="aid_sumber[]" style="font-size:12px;padding:5px">
+            <option value="pemerintah" {% if aid.sumber_kategori == 'pemerintah' or 'pemerintah' in aid.sumber|lower %}selected{% endif %}>Pemerintah</option>
+            <option value="ngo" {% if aid.sumber_kategori == 'ngo' or 'ngo' in aid.sumber|lower or 'lembaga' in aid.sumber|lower %}selected{% endif %}>Lembaga / NGO</option>
+            <option value="swasta" {% if aid.sumber_kategori == 'swasta' or 'swasta' in aid.sumber|lower %}selected{% endif %}>Swasta / CSR</option>
+            <option value="perorangan" {% if aid.sumber_kategori == 'perorangan' or 'perorangan' in aid.sumber|lower %}selected{% endif %}>Perorangan</option>
+            <option value="tidak_diketahui" {% if aid.sumber_kategori == 'tidak_diketahui' or 'tidak' in aid.sumber|lower %}selected{% endif %}>Tidak Diketahui</option>
+          </select>
+        </div>
+        <div>
+          <small style="color:var(--mute);display:block;font-size:11px">Nama Pemberi</small>
+          <input name="aid_nama_pemberi[]" value="{{ aid.nama_pemberi or aid.sumber or '' }}" placeholder="Kemensos, PMI, dll" style="font-size:12px;padding:5px">
+        </div>
+        <div>
+          <small style="color:var(--mute);display:block;font-size:11px">Jenis Bantuan</small>
+          <input name="aid_jenis[]" value="{{ aid.jenis_bantuan or '' }}" placeholder="Pangan, tenda, obat, dll" style="font-size:12px;padding:5px">
+        </div>
+        <div>
+          <small style="color:var(--mute);display:block;font-size:11px">Tanggal Diterima</small>
+          <input type="date" name="aid_tanggal[]" value="{{ aid.tanggal_diterima or '' }}" style="font-size:12px;padding:5px">
+        </div>
+        <div>
+          <small style="color:var(--mute);display:block;font-size:11px">Jumlah / Keterangan</small>
+          <input name="aid_jumlah[]" value="{{ aid.jumlah or '' }}" placeholder="5 paket sembako" style="font-size:12px;padding:5px">
+        </div>
+        <div>
+          <button type="button" class="btn-sm danger" style="margin-top:14px" onclick="hapusBarisBantuan(this)">Hapus</button>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <small style="color:var(--mute);font-size:11px;display:block;margin-top:4px">Isi rincian bantuan yang telah diterima (jika ada). Riwayat ini digunakan sistem untuk mendeteksi potensi tumpang tindih penyaluran.</small>
+  </div>
+</div>
 
 <label>Foto Kerusakan Bangunan *</label>
 {% if f.foto %}
@@ -120,16 +247,125 @@ function getGPSLocation() {
   }, {enableHighAccuracy: true, timeout: 10000});
 }
 
+function tambahBarisBantuan(data) {
+  data = data || {};
+  var c = document.getElementById('aid-rows');
+  var div = document.createElement('div');
+  div.className = 'aid-row';
+  div.style.cssText = 'background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr auto;gap:8px;align-items:center';
+
+  var sVal = data.sumber || 'pemerintah';
+  div.innerHTML = '<div><small style="color:var(--mute);display:block;font-size:11px">Pemberi</small>' +
+    '<select name="aid_sumber[]" style="font-size:12px;padding:5px">' +
+    '<option value="pemerintah"' + (sVal==='pemerintah'?' selected':'') + '>Pemerintah</option>' +
+    '<option value="ngo"' + (sVal==='ngo'?' selected':'') + '>Lembaga / NGO</option>' +
+    '<option value="swasta"' + (sVal==='swasta'?' selected':'') + '>Swasta / CSR</option>' +
+    '<option value="perorangan"' + (sVal==='perorangan'?' selected':'') + '>Perorangan</option>' +
+    '<option value="tidak_diketahui"' + (sVal==='tidak_diketahui'?' selected':'') + '>Tidak Diketahui</option>' +
+    '</select></div>' +
+    '<div><small style="color:var(--mute);display:block;font-size:11px">Nama Pemberi</small>' +
+    '<input name="aid_nama_pemberi[]" value="' + (data.nama_pemberi || '') + '" placeholder="Kemensos, PMI, dll" style="font-size:12px;padding:5px"></div>' +
+    '<div><small style="color:var(--mute);display:block;font-size:11px">Jenis Bantuan</small>' +
+    '<input name="aid_jenis[]" value="' + (data.jenis || '') + '" placeholder="Pangan, tenda, obat, dll" style="font-size:12px;padding:5px"></div>' +
+    '<div><small style="color:var(--mute);display:block;font-size:11px">Tanggal Diterima</small>' +
+    '<input type="date" name="aid_tanggal[]" value="' + (data.tanggal || '') + '" style="font-size:12px;padding:5px"></div>' +
+    '<div><small style="color:var(--mute);display:block;font-size:11px">Jumlah / Keterangan</small>' +
+    '<input name="aid_jumlah[]" value="' + (data.jumlah || '') + '" placeholder="5 paket sembako" style="font-size:12px;padding:5px"></div>' +
+    '<div><button type="button" class="btn-sm danger" style="margin-top:14px" onclick="hapusBarisBantuan(this)">Hapus</button></div>';
+  c.appendChild(div);
+}
+
+function hapusBarisBantuan(btn) {
+  var row = btn.closest('.aid-row');
+  if (row) {
+    row.remove();
+    var form = document.getElementById('lapform');
+    if (form) form.dispatchEvent(new Event('input'));
+  }
+}
+
 (function(){
   var form=document.getElementById('lapform'), note=document.getElementById('autosave-note'), off=document.getElementById('offline');
   var KEY='tangguh_draf_'+(form.dataset.draft||'baru');
-  var N=['nama','nik','no_kk','provinsi','kabupaten','kecamatan','desa','dusun','rt_rw','koordinat','deskripsi'];
-  function save(){try{var d={t:Date.now()};N.forEach(function(n){if(form.elements[n])d[n]=form.elements[n].value});
-    if(N.some(function(n){return d[n]})){localStorage.setItem(KEY,JSON.stringify(d));note.textContent='Tersimpan otomatis di perangkat pukul '+new Date().toLocaleTimeString('id-ID');}}catch(e){}}
-  try{var d=JSON.parse(localStorage.getItem(KEY)||'null');
-    if(d&&N.every(function(n){return !form.elements[n]||!form.elements[n].value})){N.forEach(function(n){if(d[n]&&form.elements[n])form.elements[n].value=d[n]});
-      note.textContent='Isian dipulihkan dari simpanan otomatis ('+new Date(d.t).toLocaleString('id-ID')+'). Pilih ulang foto.'}}catch(e){}
-  N.forEach(function(n){if(form.elements[n])form.elements[n].addEventListener('input',save)});
+  var N=['nama','nik','no_kk','provinsi','kabupaten','kecamatan','desa','dusun','rt_rw','koordinat','deskripsi','deskripsi_kebutuhan'];
+
+  function getAidRowsData() {
+    var rows = form.querySelectorAll('.aid-row');
+    var list = [];
+    rows.forEach(function(r){
+      var s = r.querySelector('[name="aid_sumber[]"]');
+      var np = r.querySelector('[name="aid_nama_pemberi[]"]');
+      var j = r.querySelector('[name="aid_jenis[]"]');
+      var t = r.querySelector('[name="aid_tanggal[]"]');
+      var jml = r.querySelector('[name="aid_jumlah[]"]');
+      if ((j && j.value) || (np && np.value) || (jml && jml.value) || (t && t.value)) {
+        list.push({
+          sumber: s ? s.value : 'pemerintah',
+          nama_pemberi: np ? np.value : '',
+          jenis: j ? j.value : '',
+          tanggal: t ? t.value : '',
+          jumlah: jml ? jml.value : ''
+        });
+      }
+    });
+    return list;
+  }
+
+  function getCheckboxValues(name) {
+    var list = [];
+    form.querySelectorAll('[name="' + name + '"]:checked').forEach(function(cb){ list.push(cb.value); });
+    return list;
+  }
+
+  function save(){
+    try{
+      var d = {t: Date.now()};
+      N.forEach(function(n){ if(form.elements[n]) d[n]=form.elements[n].value });
+      var rStatus = form.querySelector('[name="status_bantuan"]:checked');
+      d.status_bantuan = rStatus ? rStatus.value : 'belum';
+      d.kebutuhan_mendesak = getCheckboxValues('kebutuhan_mendesak');
+      d.kelompok_rentan = getCheckboxValues('kelompok_rentan');
+      d.aid_rows = getAidRowsData();
+
+      if(N.some(function(n){return d[n]}) || d.aid_rows.length > 0 || d.kebutuhan_mendesak.length > 0 || d.kelompok_rentan.length > 0){
+        localStorage.setItem(KEY, JSON.stringify(d));
+        note.textContent='Tersimpan otomatis di perangkat pukul '+new Date().toLocaleTimeString('id-ID');
+      }
+    }catch(e){}
+  }
+
+  try{
+    var d=JSON.parse(localStorage.getItem(KEY)||'null');
+    if(d && N.every(function(n){return !form.elements[n]||!form.elements[n].value})){
+      N.forEach(function(n){ if(d[n]&&form.elements[n]) form.elements[n].value=d[n] });
+      if(d.status_bantuan){
+        var rad = form.querySelector('[name="status_bantuan"][value="' + d.status_bantuan + '"]');
+        if(rad) rad.checked = true;
+      }
+      if(Array.isArray(d.kebutuhan_mendesak)){
+        d.kebutuhan_mendesak.forEach(function(v){
+          var cb = form.querySelector('[name="kebutuhan_mendesak"][value="' + v + '"]');
+          if(cb) cb.checked = true;
+        });
+      }
+      if(Array.isArray(d.kelompok_rentan)){
+        d.kelompok_rentan.forEach(function(v){
+          var cb = form.querySelector('[name="kelompok_rentan"][value="' + v + '"]');
+          if(cb) cb.checked = true;
+        });
+      }
+      if(Array.isArray(d.aid_rows) && d.aid_rows.length > 0){
+        var container = document.getElementById('aid-rows');
+        if(container && container.children.length === 0){
+          d.aid_rows.forEach(function(row){ tambahBarisBantuan(row); });
+        }
+      }
+      note.textContent='Isian dipulihkan dari simpanan otomatis ('+new Date(d.t).toLocaleString('id-ID')+'). Pilih ulang foto.';
+    }
+  }catch(e){}
+
+  form.addEventListener('input', save);
+  form.addEventListener('change', save);
   function net(){off.style.display=navigator.onLine?'none':'block'} window.addEventListener('online',net);window.addEventListener('offline',net);net();
   form.addEventListener('submit',function(e){if(!navigator.onLine){e.preventDefault();save();alert('Sedang offline. Isian aman di perangkat ini. Kirim lagi setelah sinyal kembali.')}});
 })();

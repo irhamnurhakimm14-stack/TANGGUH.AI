@@ -65,6 +65,122 @@
       </table>
     </div>
 
+    <!-- Analisis Urgensi & Kebutuhan Logistik -->
+    <div class="card" style="border-left:4px solid {% if r.skor_urgensi >= 9 %}#dc2626{% elif r.skor_urgensi >= 7 %}#ea580c{% elif r.skor_urgensi >= 4 %}#d97706{% else %}#0284c7{% endif %}">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0">Tingkat Urgensi &amp; Kebutuhan</h3>
+        {% set s = r.skor_urgensi or 0 %}
+        <span class="pill" style="font-size:12px;font-weight:700;
+          {% if s >= 9 %}background:#fee2e2;color:#b91c1c
+          {% elif s >= 7 %}background:#ffedd5;color:#c2410c
+          {% elif s >= 4 %}background:#fef3c7;color:#b45309
+          {% else %}background:#e0f2fe;color:#0369a1{% endif %}">
+          Skor {{ s }}/10: {% if s >= 9 %}Kritis{% elif s >= 7 %}Tinggi{% elif s >= 4 %}Sedang{% else %}Rendah{% endif %}
+        </span>
+      </div>
+      
+      <table style="margin-bottom:10px">
+        <tr>
+          <th style="width:160px">Status Bantuan</th>
+          <td><b>{{ (r.status_bantuan or 'belum')|capitalize }}</b></td>
+        </tr>
+        <tr>
+          <th>Kebutuhan Mendesak</th>
+          <td>
+            {% if r.kebutuhan_mendesak %}
+              {% for k in r.kebutuhan_mendesak %}
+              <span class="chip amber">{{ k|replace('_', ' ')|capitalize }}</span>
+              {% endfor %}
+            {% else %}
+              <span style="color:var(--mute)">Tidak ada kebutuhan mendesak yang dicatat.</span>
+            {% endif %}
+          </td>
+        </tr>
+        <tr>
+          <th>Kelompok Rentan</th>
+          <td>
+            {% if r.kelompok_rentan %}
+              {% for kr in r.kelompok_rentan %}
+              <span class="chip red">{{ kr|replace('_', ' ')|capitalize }}</span>
+              {% endfor %}
+            {% else %}
+              <span style="color:var(--mute)">Tidak ada kelompok rentan dalam keluarga.</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% if r.deskripsi_kebutuhan %}
+        <tr>
+          <th>Catatan Kebutuhan</th>
+          <td><i>&ldquo;{{ r.deskripsi_kebutuhan }}&rdquo;</i></td>
+        </tr>
+        {% endif %}
+      </table>
+
+      {% if r.faktor_urgensi %}
+      <h4 style="margin:12px 0 6px;font-size:13px">Faktor Penentu Skor Urgensi</h4>
+      <table style="font-size:12px">
+        <thead>
+          <tr>
+            <th>Faktor</th>
+            <th>Poin</th>
+            <th>Keterangan</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in r.faktor_urgensi %}
+          <tr>
+            <td><b>{{ f.faktor }}</b></td>
+            <td><code>+{{ f.poin }}/{{ f.max_poin }}</code></td>
+            <td>{{ f.keterangan }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+    </div>
+
+    <!-- Riwayat Bantuan -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0">Catatan Bantuan Rumah Tangga Ini</h3>
+        <span style="font-size:12px;color:var(--mute)">Total {{ r_aid_records|length if r_aid_records else 0 }} catatan</span>
+      </div>
+      {% if r_aid_records %}
+      <table>
+        <thead>
+          <tr>
+            <th>Pemberi / Sumber</th>
+            <th>Jenis Bantuan</th>
+            <th>Rincian</th>
+            <th>Tanggal</th>
+            <th>Status Verifikasi</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in r_aid_records %}
+          <tr>
+            <td><b>{{ a.sumber or '-' }}</b></td>
+            <td>{{ a.jenis_bantuan }}</td>
+            <td>{{ a.jumlah or '-' }}</td>
+            <td>{{ a.tanggal_diterima or '-' }}</td>
+            <td>
+              {% if a.status_verifikasi == 'diterima' %}
+              <span class="pill p-terverifikasi">Diterima (Terkonfirmasi)</span>
+              {% elif a.status_verifikasi == 'ditolak' %}
+              <span class="pill p-ditolak">Ditolak</span>
+              {% else %}
+              <span class="pill p-menunggu">Menunggu Verifikasi</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color:var(--mute);font-size:13px;margin:6px 0">Belum ada catatan riwayat bantuan untuk laporan ini.</p>
+      {% endif %}
+    </div>
+
     <div class="card">
       <h3 style="margin-top:0">Hasil pemeriksaan data</h3>
       {% for i in r.issues %}

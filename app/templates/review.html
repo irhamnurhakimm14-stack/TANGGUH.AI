@@ -44,6 +44,7 @@
         <th>AI</th>
         <th>Petugas</th>
         <th>Final</th>
+        <th>Urgensi</th>
         <th>Hasil pemeriksaan data</th>
         <th>Status</th>
         <th>Aksi</th>
@@ -69,6 +70,18 @@
           {% endif %}
         </td>
         <td>{{ (r.kerusakan_final|kat) if r.kerusakan_final else '-' }}</td>
+        <td>
+          {% set s = r.skor_urgensi or 0 %}
+          {% if s >= 9 %}
+          <span class="chip red" title="Skor {{ s }}/10: Kritis"><b>{{ s }}</b> Kritis</span>
+          {% elif s >= 7 %}
+          <span class="chip red" title="Skor {{ s }}/10: Tinggi"><b>{{ s }}</b> Tinggi</span>
+          {% elif s >= 4 %}
+          <span class="chip amber" title="Skor {{ s }}/10: Sedang"><b>{{ s }}</b> Sedang</span>
+          {% else %}
+          <span class="chip blue" title="Skor {{ s }}/10: Rendah"><b>{{ s }}</b> Rendah</span>
+          {% endif %}
+        </td>
         <td>
           {% for i in r.issues if i.level != 'info' %}
           <span class="chip {{ 'red' if i.code.startswith('DUP_') or i.level == 'error' else 'amber' }}">{{ i.code|isu }}{% if i.ref_id %} &middot; {{ i.ref_id }}{% endif %}</span>
@@ -96,7 +109,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="9" style="text-align:center;padding:24px;color:var(--mute)">Belum ada data.</td></tr>
+      <tr><td colspan="10" style="text-align:center;padding:24px;color:var(--mute)">Belum ada data.</td></tr>
       {% endfor %}
     </tbody>
   </table>

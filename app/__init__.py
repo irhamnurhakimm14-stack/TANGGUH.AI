@@ -315,9 +315,9 @@ def create_app():
         dups = [(ref, db.get_report(ref)) for ref in _dup_refs(r)]
         refs = _ref_map(db.list_reports())
         return render_template("petugas_detail.html", r=r, dups=[(a, b) for a, b in dups if b],
-                               referenced_by=refs.get(rid, []))
+                               referenced_by=refs.get(rid, []), r_aid_records=db.list_aid_records(report_id=rid))
 
-    # ---------------------------------------------------------------- Dashboard Admin
+    # ---------------------------------------------------------------- Dashboard Admin & Pemantauan Bantuan
     @app.get("/admin/dashboard")
     @role_required("admin")
     def admin_dashboard():
@@ -348,6 +348,144 @@ def create_app():
 
         return render_template("admin_dashboard.html", rows=rows, tab=tab, c=c,
                                refs=refs, urgent=urgent, dups=dups)
+
+    @app.get("/admin/pemantauan-bantuan")
+    @role_required("admin")
+    def admin_pemantauan_bantuan():
+        aid_filter = request.args.get("status_verifikasi") or "semua"
+        summary = db.get_aid_summary()
+        all_reports = db.list_reports()
+        all_aids = db.list_aid_records()
+        rep_map = {r["id"]: r for r in all_reports}
+
+        # Pasangkan aid records dengan metadata laporan & wilayah
+        enriched_aids = []
+        for a in all_aids:
+            rep = rep_map.get(a["report_id"], {})
+            enriched_aids.append({
+                **a,
+                "report_nama": rep.get("nama", "-"),
+                "report_nik": rep.get("nik", ""),
+                "wilayah": f"{rep.get('desa') or rep.get('nagari') or '-'}, {rep.get('kecamatan') or '-'}",
+                "petugas_nama": rep.get("petugas_nama") or "-",
+            })
+
+        if aid_filter in ("menunggu_verifikasi", "diterima", "ditolak"):
+            filtered_aids = [a for a in enriched_aids if a.get("status_verifikasi") == aid_filter]
+        else:
+            filtered_aids = enriched_aids
+
+        # Deteksi pasangan tumpang tindih untuk tabel investigasi admin
+        overlap_details = []
+        seen_pairs = set()
+        for i in range(len(all_aids)):
+            for j in range(i + 1, len(all_aids)):
+                a1 = all_aids[i]
+                a2 = all_aids[j]
+                r1 = rep_map.get(a1["report_id"])
+                r2 = rep_map.get(a2["report_id"])
+                if r1 and r2:
+                    pair_key = tuple(sorted([a1["id"], a2["id"]]))
+                    if pair_key not in seen_pairs:
+                        ov = bantuan_rules.detect_aid_overlap(a1, r1, a2, r2)
+                        if ov:
+                            seen_pairs.add(pair_key)
+                            overlap_details.append({
+                                "aid1": a1,
+                                "rep1": r1,
+                                "aid2": a2,
+                                "rep2": r2,
+                                "rule": ov,
+                                "bukti": ov.get("bukti", {}),
+                            })
+
+        # Agregasi data per wilayah (Desa / Nagari)
+        per_wilayah = {}
+        for r in all_reports:
+            desa = r.get("desa") or r.get("nagari") or "Wilayah Lain"
+            kec = r.get("kecamatan") or "-"
+            wkey = f"{desa} ({kec})"
+            if wkey not in per_wilayah:
+                per_wilayah[wkey] = {
+                    "desa": desa,
+                    "kecamatan": kec,
+                    "total_rumah": 0,
+                    "total_skor_urgensi": 0,
+                    "belum_ada_bantuan_terkonfirmasi": 0,
+                    "kebutuhan_counter": {},
+                }
+            pw = per_wilayah[wkey]
+            pw["total_rumah"] += 1
+            pw["total_skor_urgensi"] += int(r.get("skor_urgensi") or 0)
+
+            # Cek apakah laporan ini sudah memiliki bantuan yang berstatus Diterima
+            rep_aids = [a for a in all_aids if a["report_id"] == r["id"]]
+            has_confirmed = any(a.get("status_verifikasi") == "diterima" for a in rep_aids)
+            if not has_confirmed:
+                pw["belum_ada_bantuan_terkonfirmasi"] += 1
+
+            for need in r.get("kebutuhan_mendesak") or []:
+                pw["kebutuhan_counter"][need] = pw["kebutuhan_counter"].get(need, 0) + 1
+
+        wilayah_list = []
+        for wkey, pw in per_wilayah.items():
+            avg_score = round(pw["total_skor_urgensi"] / max(1, pw["total_rumah"]), 1)
+            top_needs = sorted(pw["kebutuhan_counter"].items(), key=lambda x: x[1], reverse=True)
+            top_needs_str = ", ".join(f"{k.replace('_', ' ').capitalize()} ({v})" for k, v in top_needs[:3]) or "Tidak ada data khusus"
+            
+            if avg_score >= 8:
+                kategori_urgensi = "Kritis"
+                badge_class = "red"
+            elif avg_score >= 6:
+                kategori_urgensi = "Tinggi"
+                badge_class = "amber"
+            elif avg_score >= 4:
+                kategori_urgensi = "Sedang"
+                badge_class = "amber"
+            else:
+                kategori_urgensi = "Rendah"
+                badge_class = "blue"
+
+            wilayah_list.append({
+                "wilayah": wkey,
+                "desa": pw["desa"],
+                "kecamatan": pw["kecamatan"],
+                "total_rumah": pw["total_rumah"],
+                "belum_ada_bantuan_terkonfirmasi": pw["belum_ada_bantuan_terkonfirmasi"],
+                "avg_skor": avg_score,
+                "kategori_urgensi": kategori_urgensi,
+                "badge_class": badge_class,
+                "top_needs": top_needs_str,
+            })
+
+        wilayah_list = sorted(wilayah_list, key=lambda x: (-x["avg_skor"], -x["belum_ada_bantuan_terkonfirmasi"]))
+
+        return render_template(
+            "admin_pemantauan_bantuan.html",
+            summary=summary,
+            wilayah_list=wilayah_list,
+            overlap_details=overlap_details,
+            aid_records=filtered_aids,
+            aid_filter=aid_filter,
+        )
+
+    @app.post("/admin/bantuan/<int:aid_id>/verifikasi")
+    @role_required("admin")
+    def admin_verify_aid(aid_id: int):
+        status_verifikasi = (request.form.get("status_verifikasi") or "").strip().lower()
+        if status_verifikasi not in ("diterima", "ditolak", "menunggu_verifikasi"):
+            flash("Pilihan status verifikasi bantuan tidak valid.", "error")
+            return redirect(url_for("admin_pemantauan_bantuan")), 400
+
+        admin_nama = session.get("nama") or session.get("username") or "Admin"
+        ok = db.verify_aid_record(aid_id, status_verifikasi, diverifikasi_oleh=admin_nama)
+        if not ok:
+            flash(f"Catatan bantuan ID {aid_id} tidak ditemukan.", "error")
+            return redirect(url_for("admin_pemantauan_bantuan")), 404
+
+        status_str = "Diterima (Terkonfirmasi)" if status_verifikasi == "diterima" else ("Ditolak" if status_verifikasi == "ditolak" else "Menunggu Verifikasi")
+        flash(f"Catatan bantuan #{aid_id} berhasil diperbarui menjadi: {status_str}.", "ok")
+        return redirect(url_for("admin_pemantauan_bantuan"))
 
     # ---------------------------------------------------------------- input + draft
     def _save_photo(draft):
@@ -602,7 +740,8 @@ def create_app():
         refs = _ref_map(db.list_reports())
         dups = [(ref, db.get_report(ref)) for ref in _dup_refs(r)]
         return render_template("detail.html", r=r, dups=[(a, b) for a, b in dups if b],
-                               referenced_by=refs.get(rid, []))
+                               referenced_by=refs.get(rid, []),
+                               r_aid_records=db.list_aid_records(report_id=rid))
 
     @app.post("/laporan/<rid>/verifikasi")
     def verify(rid):

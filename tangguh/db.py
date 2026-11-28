@@ -81,10 +81,35 @@ def init_db():
             ("rt_rw", "TEXT"),
             ("duplikat_dari", "TEXT"),
             ("is_archived", "INTEGER DEFAULT 0"),
+            ("kebutuhan_mendesak", "TEXT"),
+            ("kelompok_rentan", "TEXT"),
+            ("deskripsi_kebutuhan", "TEXT"),
+            ("status_bantuan", "TEXT DEFAULT 'belum'"),
+            ("kebutuhan_belum_terpenuhi", "TEXT"),
+            ("skor_urgensi", "INTEGER DEFAULT 0"),
+            ("faktor_urgensi_json", "TEXT"),
         ]
         for col_name, col_type in extra_cols:
             if col_name not in cols:
                 con.execute(f"ALTER TABLE reports ADD COLUMN {col_name} {col_type}")
+
+        # Tabel riwayat & verifikasi bantuan
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS aid_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            report_id TEXT NOT NULL,
+            jenis_bantuan TEXT NOT NULL,
+            jumlah TEXT,
+            sumber TEXT,
+            tanggal_diterima TEXT,
+            keterangan TEXT,
+            status_verifikasi TEXT DEFAULT 'menunggu_verifikasi',
+            diverifikasi_oleh TEXT,
+            waktu_verifikasi TEXT,
+            created_at TEXT,
+            FOREIGN KEY(report_id) REFERENCES reports(id)
+        )
+        """)
 
     seed_users()
 
@@ -173,12 +198,28 @@ def insert_report(rec: dict, issues: list[dict], rules_status: str) -> str:
         duplikat_dari = rec.get("duplikat_dari") or ""
         is_archived = int(rec.get("is_archived") or 0)
 
+        # Bantuan & Urgensi
+        kebutuhan_mendesak = rec.get("kebutuhan_mendesak")
+        if isinstance(kebutuhan_mendesak, (list, tuple)):
+            kebutuhan_mendesak = json.dumps(kebutuhan_mendesak, ensure_ascii=False)
+        kelompok_rentan = rec.get("kelompok_rentan")
+        if isinstance(kelompok_rentan, (list, tuple)):
+            kelompok_rentan = json.dumps(kelompok_rentan, ensure_ascii=False)
+        kebutuhan_belum_terpenuhi = rec.get("kebutuhan_belum_terpenuhi")
+        if isinstance(kebutuhan_belum_terpenuhi, (list, tuple)):
+            kebutuhan_belum_terpenuhi = json.dumps(kebutuhan_belum_terpenuhi, ensure_ascii=False)
+        faktor_urgensi_json = rec.get("faktor_urgensi_json")
+        if isinstance(faktor_urgensi_json, (list, dict)):
+            faktor_urgensi_json = json.dumps(faktor_urgensi_json, ensure_ascii=False)
+
         con.execute(
             """INSERT INTO reports (id, created_at, nama, nik, no_kk, provinsi, kabupaten, kecamatan,
                desa, dusun, rt_rw, nagari, jorong, koordinat, deskripsi, foto, kerusakan_ai, ai_confidence,
                kerusakan_final, penanganan, rules_status, issues_json, status, status_pemeriksaan,
-               catatan_petugas, petugas_nama, duplikat_dari, is_archived)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               catatan_petugas, petugas_nama, duplikat_dari, is_archived,
+               kebutuhan_mendesak, kelompok_rentan, deskripsi_kebutuhan, status_bantuan,
+               kebutuhan_belum_terpenuhi, skor_urgensi, faktor_urgensi_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (rid, rec.get("created_at") or datetime.now().isoformat(timespec="seconds"),
              rec.get("nama"), rec.get("nik"), rec.get("no_kk"), provinsi, kabupaten, rec.get("kecamatan"),
              desa, dusun, rt_rw, nagari, jorong, rec.get("koordinat"), rec.get("deskripsi"), rec.get("foto"),
@@ -188,7 +229,14 @@ def insert_report(rec: dict, issues: list[dict], rules_status: str) -> str:
              rec.get("status_pemeriksaan", "menunggu_pemeriksaan"),
              rec.get("catatan_petugas", ""),
              rec.get("petugas_nama", ""),
-             duplikat_dari, is_archived),
+             duplikat_dari, is_archived,
+             kebutuhan_mendesak or "[]",
+             kelompok_rentan or "[]",
+             rec.get("deskripsi_kebutuhan", ""),
+             rec.get("status_bantuan", "belum"),
+             kebutuhan_belum_terpenuhi or "[]",
+             int(rec.get("skor_urgensi") or 0),
+             faktor_urgensi_json or "[]"),
         )
         return rid
 
@@ -329,16 +377,35 @@ def update_report(rid: str, rec: dict, issues: list[dict], rules_status: str, st
     jorong = rec.get("jorong") or dusun
     rt_rw = rec.get("rt_rw") or ""
 
+    # Bantuan & Urgensi
+    kebutuhan_mendesak = rec.get("kebutuhan_mendesak")
+    if isinstance(kebutuhan_mendesak, (list, tuple)):
+        kebutuhan_mendesak = json.dumps(kebutuhan_mendesak, ensure_ascii=False)
+    kelompok_rentan = rec.get("kelompok_rentan")
+    if isinstance(kelompok_rentan, (list, tuple)):
+        kelompok_rentan = json.dumps(kelompok_rentan, ensure_ascii=False)
+    kebutuhan_belum_terpenuhi = rec.get("kebutuhan_belum_terpenuhi")
+    if isinstance(kebutuhan_belum_terpenuhi, (list, tuple)):
+        kebutuhan_belum_terpenuhi = json.dumps(kebutuhan_belum_terpenuhi, ensure_ascii=False)
+    faktor_urgensi_json = rec.get("faktor_urgensi_json")
+    if isinstance(faktor_urgensi_json, (list, dict)):
+        faktor_urgensi_json = json.dumps(faktor_urgensi_json, ensure_ascii=False)
+
     with connect() as con:
         con.execute(
             """UPDATE reports SET created_at=?, nama=?, nik=?, no_kk=?, provinsi=?, kabupaten=?,
                kecamatan=?, desa=?, dusun=?, rt_rw=?, nagari=?, jorong=?,
                koordinat=?, deskripsi=?, foto=?, kerusakan_ai=?, ai_confidence=?, rules_status=?,
-               issues_json=?, status=? WHERE id=?""",
+               issues_json=?, status=?, kebutuhan_mendesak=?, kelompok_rentan=?, deskripsi_kebutuhan=?,
+               status_bantuan=?, kebutuhan_belum_terpenuhi=?, skor_urgensi=?, faktor_urgensi_json=?
+               WHERE id=?""",
             (datetime.now().isoformat(timespec="seconds"), rec.get("nama"), rec.get("nik"), rec.get("no_kk"),
              provinsi, kabupaten, rec.get("kecamatan"), desa, dusun, rt_rw, nagari, jorong,
              rec.get("koordinat"), rec.get("deskripsi"), rec.get("foto"), rec.get("kerusakan_ai"),
-             rec.get("ai_confidence"), rules_status, json.dumps(issues, ensure_ascii=False), status, rid))
+             rec.get("ai_confidence"), rules_status, json.dumps(issues, ensure_ascii=False), status,
+             kebutuhan_mendesak or "[]", kelompok_rentan or "[]", rec.get("deskripsi_kebutuhan", ""),
+             rec.get("status_bantuan", "belum"), kebutuhan_belum_terpenuhi or "[]",
+             int(rec.get("skor_urgensi") or 0), faktor_urgensi_json or "[]", rid))
 
 
 def update_issues(rid: str, issues: list[dict], rules_status: str, catatan: str | None = None):
@@ -369,6 +436,139 @@ def delete_report_admin(rid: str) -> bool:
         return True
 
 
+# -----------------------------------------------------------------------------
+# Manajemen Catatan Bantuan (Aid Records)
+# -----------------------------------------------------------------------------
+
+def insert_aid_record(rec: dict) -> int:
+    """Menambahkan catatan bantuan baru untuk suatu laporan."""
+    with connect() as con:
+        cur = con.cursor()
+        cur.execute(
+            """INSERT INTO aid_records (report_id, jenis_bantuan, jumlah, sumber,
+               tanggal_diterima, keterangan, status_verifikasi, diverifikasi_oleh,
+               waktu_verifikasi, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                rec.get("report_id"),
+                rec.get("jenis_bantuan"),
+                rec.get("jumlah", ""),
+                rec.get("sumber", ""),
+                rec.get("tanggal_diterima", ""),
+                rec.get("keterangan", ""),
+                rec.get("status_verifikasi", "menunggu_verifikasi"),
+                rec.get("diverifikasi_oleh", ""),
+                rec.get("waktu_verifikasi", ""),
+                rec.get("created_at") or datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        return cur.lastrowid
+
+
+def list_aid_records(report_id: str | None = None, status_verifikasi: str | None = None) -> list[dict]:
+    """Mengambil daftar catatan bantuan dengan filter opsional."""
+    query = "SELECT * FROM aid_records WHERE 1=1"
+    params = []
+    if report_id:
+        query += " AND report_id=?"
+        params.append(report_id)
+    if status_verifikasi:
+        query += " AND status_verifikasi=?"
+        params.append(status_verifikasi)
+    query += " ORDER BY id DESC"
+
+    with connect() as con:
+        rows = con.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_aid_record(aid_id: int) -> dict | None:
+    """Mengambil detail satu catatan bantuan."""
+    with connect() as con:
+        r = con.execute("SELECT * FROM aid_records WHERE id=?", (aid_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def verify_aid_record(aid_id: int, status_verifikasi: str, diverifikasi_oleh: str = "") -> bool:
+    """Admin memverifikasi catatan bantuan ('diterima' atau 'ditolak')."""
+    if status_verifikasi not in ("menunggu_verifikasi", "diterima", "ditolak"):
+        return False
+    with connect() as con:
+        con.execute(
+            """UPDATE aid_records SET status_verifikasi=?, diverifikasi_oleh=?,
+               waktu_verifikasi=? WHERE id=?""",
+            (status_verifikasi, diverifikasi_oleh, datetime.now().isoformat(timespec="seconds"), aid_id),
+        )
+        return True
+
+
+def delete_aid_record(aid_id: int) -> bool:
+    """Menghapus catatan bantuan."""
+    with connect() as con:
+        con.execute("DELETE FROM aid_records WHERE id=?", (aid_id,))
+        return True
+
+
+def get_aid_summary() -> dict:
+    """Menghitung ringkasan statistik bantuan & pemantauan untuk admin."""
+    from . import bantuan_rules
+
+    all_reports = list_reports()  # non-draft
+    all_aids = list_aid_records()
+
+    # Kumpulan bantuan per laporan
+    aids_by_rep: dict[str, list[dict]] = {}
+    for a in all_aids:
+        aids_by_rep.setdefault(a["report_id"], []).append(a)
+
+    total_laporan = len(all_reports)
+    belum_menerima = 0
+    menerima_sebagian = 0
+    kebutuhan_mendesak_belum_terpenuhi = 0
+
+    for r in all_reports:
+        st_bantuan = (r.get("status_bantuan") or "belum").lower()
+        if st_bantuan == "belum":
+            belum_menerima += 1
+        elif st_bantuan == "sebagian":
+            menerima_sebagian += 1
+
+        rep_aids = aids_by_rep.get(r["id"], [])
+        urgency = bantuan_rules.calculate_urgency_score(r, rep_aids)
+        if urgency.get("unmet_needs"):
+            kebutuhan_mendesak_belum_terpenuhi += 1
+
+    # Deteksi pasangan tumpang tindih unik
+    overlap_pairs = set()
+    for i in range(len(all_aids)):
+        for j in range(i + 1, len(all_aids)):
+            a1 = all_aids[i]
+            a2 = all_aids[j]
+            r1 = next((r for r in all_reports if r["id"] == a1.get("report_id")), None)
+            r2 = next((r for r in all_reports if r["id"] == a2.get("report_id")), None)
+            if r1 and r2:
+                ov = bantuan_rules.detect_aid_overlap(a1, r1, a2, r2)
+                if ov:
+                    pair_key = tuple(sorted([a1["id"], a2["id"]]))
+                    overlap_pairs.add(pair_key)
+
+    # PENTING: Hanya status 'diterima' yang dihitung sebagai bantuan terkonfirmasi!
+    bantuan_terkonfirmasi = sum(1 for a in all_aids if a.get("status_verifikasi") == "diterima")
+    bantuan_menunggu = sum(1 for a in all_aids if a.get("status_verifikasi") == "menunggu_verifikasi")
+    bantuan_ditolak = sum(1 for a in all_aids if a.get("status_verifikasi") == "ditolak")
+
+    return {
+        "total_laporan": total_laporan,
+        "lokasi_belum_menerima": belum_menerima,
+        "lokasi_sebagian": menerima_sebagian,
+        "lokasi_kebutuhan_mendesak_belum_terpenuhi": kebutuhan_mendesak_belum_terpenuhi,
+        "potensi_tumpang_tindih_count": len(overlap_pairs),
+        "total_bantuan_terkonfirmasi": bantuan_terkonfirmasi,
+        "total_bantuan_menunggu": bantuan_menunggu,
+        "total_bantuan_ditolak": bantuan_ditolak,
+    }
+
+
 def _row(r) -> dict:
     d = dict(r)
     d["issues"] = json.loads(d.pop("issues_json") or "[]")
@@ -389,6 +589,27 @@ def _row(r) -> dict:
     d["provinsi"] = d.get("provinsi") or ("Sumatera Barat" if d.get("nagari") else "-")
     d["kabupaten"] = d.get("kabupaten") or ("Kabupaten Solok" if d.get("nagari") else "-")
     d["rt_rw"] = d.get("rt_rw") or ""
+
+    # Parsing kolom bantuan & urgensi
+    try:
+        d["kebutuhan_mendesak"] = json.loads(d.get("kebutuhan_mendesak") or "[]")
+    except Exception:
+        d["kebutuhan_mendesak"] = []
+    try:
+        d["kelompok_rentan"] = json.loads(d.get("kelompok_rentan") or "[]")
+    except Exception:
+        d["kelompok_rentan"] = []
+    try:
+        d["kebutuhan_belum_terpenuhi"] = json.loads(d.get("kebutuhan_belum_terpenuhi") or "[]")
+    except Exception:
+        d["kebutuhan_belum_terpenuhi"] = []
+    try:
+        d["faktor_urgensi"] = json.loads(d.get("faktor_urgensi_json") or "[]")
+    except Exception:
+        d["faktor_urgensi"] = []
+    d["deskripsi_kebutuhan"] = d.get("deskripsi_kebutuhan") or ""
+    d["status_bantuan"] = d.get("status_bantuan") or "belum"
+    d["skor_urgensi"] = int(d.get("skor_urgensi") or 0)
 
     # Status efektif terpadu
     d["effective_status"] = get_effective_status(d)

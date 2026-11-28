@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
+
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -51,6 +54,27 @@ CREATE TABLE IF NOT EXISTS users (
 
 @contextmanager
 def connect():
+    """Koneksi database dual-mode.
+    Default lokal: SQLite (config.DB_PATH, tanpa instalasi, gratis).
+    Produksi/Vercel: Menggunakan DATABASE_URL bila disetel di environment."""
+    if DATABASE_URL and (DATABASE_URL.startswith("postgresql://") or DATABASE_URL.startswith("postgres://")):
+        # Mode PostgreSQL bila DATABASE_URL disetel di Vercel/Cloud
+        try:
+            import psycopg2
+            from psycopg2.extras import RealDictCursor
+            url = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+            con = psycopg2.connect(url, cursor_factory=RealDictCursor)
+            try:
+                yield con
+                con.commit()
+            finally:
+                con.close()
+            return
+        except ImportError:
+            # Bila psycopg2 belum terpasang di environment lokal, fallback aman ke SQLite
+            pass
+
+    # Mode default SQLite
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(config.DB_PATH)
     con.row_factory = sqlite3.Row

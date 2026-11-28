@@ -625,15 +625,15 @@ def create_app():
                 rid = db.insert_report({**rec, "status": "draft"}, [], "belum_diperiksa")
 
             for ar in aid_records_input:
-                db.insert_aid_record(
-                    report_id=rid,
-                    jenis_bantuan=ar["jenis_bantuan"],
-                    jumlah=ar.get("jumlah", ""),
-                    sumber=ar.get("sumber", ""),
-                    tanggal_diterima=ar.get("tanggal_diterima", ""),
-                    keterangan=ar.get("keterangan", ""),
-                    status_verifikasi="menunggu_verifikasi",
-                )
+                db.insert_aid_record({
+                    "report_id": rid,
+                    "jenis_bantuan": ar["jenis_bantuan"],
+                    "jumlah": ar.get("jumlah", ""),
+                    "sumber": ar.get("sumber", ""),
+                    "tanggal_diterima": ar.get("tanggal_diterima", ""),
+                    "keterangan": ar.get("keterangan", ""),
+                    "status_verifikasi": "menunggu_verifikasi",
+                })
 
             flash(f"Draft {rid} tersimpan. Belum dikirim; lanjutkan kapan saja dari menu Draft.", "ok")
             return redirect(url_for("drafts", saved=draft["id"] if draft else "baru"))
@@ -696,15 +696,15 @@ def create_app():
             rid = db.insert_report(rec, issues, rstatus)
 
         for ar in aid_records_input:
-            db.insert_aid_record(
-                report_id=rid,
-                jenis_bantuan=ar["jenis_bantuan"],
-                jumlah=ar.get("jumlah", ""),
-                sumber=ar.get("sumber", ""),
-                tanggal_diterima=ar.get("tanggal_diterima", ""),
-                keterangan=ar.get("keterangan", ""),
-                status_verifikasi="menunggu_verifikasi",
-            )
+            db.insert_aid_record({
+                "report_id": rid,
+                "jenis_bantuan": ar["jenis_bantuan"],
+                "jumlah": ar.get("jumlah", ""),
+                "sumber": ar.get("sumber", ""),
+                "tanggal_diterima": ar.get("tanggal_diterima", ""),
+                "keterangan": ar.get("keterangan", ""),
+                "status_verifikasi": "menunggu_verifikasi",
+            })
 
         dups = [i for i in issues if i["code"].startswith("DUP_")]
         if dups:

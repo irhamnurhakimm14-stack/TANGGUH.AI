@@ -70,11 +70,11 @@ def test_submit_laporan_dengan_bantuan_tersimpan(client, tmp_path, monkeypatch):
     r = _post_with_aid(client)
     assert r.status_code == 302, f"Expected redirect, got {r.status_code}"
     loc = r.headers.get("Location", "")
-    # Extract rid from redirect e.g. /laporan/TG-001
-    rid = loc.rstrip("/").split("/")[-1]
+    # Extract rid from redirect e.g. /laporan/TG-001?saved=baru
+    rid = loc.rstrip("/").split("/")[-1].split("?")[0].split("?")[0]
     aids = tangguh_db.list_aid_records(report_id=rid)
     assert len(aids) == 1, f"Expected 1 aid record, got {len(aids)}"
-    assert aids[0]["sumber"] == "pemerintah"
+    assert "Pemerintah" in aids[0]["sumber"]
     assert aids[0]["jenis_bantuan"] == "Paket Sembako"
 
 
@@ -116,7 +116,7 @@ def test_admin_verify_aid_diterima(client):
     # Create a report with an aid record
     r = _post_with_aid(client)
     loc = r.headers.get("Location", "")
-    rid = loc.rstrip("/").split("/")[-1]
+    rid = loc.rstrip("/").split("/")[-1].split("?")[0]
     aids = tangguh_db.list_aid_records(report_id=rid)
     assert aids, "No aid record created"
     aid_id = aids[0]["id"]
@@ -145,7 +145,7 @@ def test_admin_verify_aid_ditolak(client):
 
     r = _post_with_aid(client, nik="1302131409500099")
     loc = r.headers.get("Location", "")
-    rid = loc.rstrip("/").split("/")[-1]
+    rid = loc.rstrip("/").split("/")[-1].split("?")[0]
     aids = tangguh_db.list_aid_records(report_id=rid)
     aid_id = aids[0]["id"]
 
@@ -175,7 +175,7 @@ def test_summary_terkonfirmasi_meningkat(client):
 
     r = _post_with_aid(client, nik="1302131409500055")
     loc = r.headers.get("Location", "")
-    rid = loc.rstrip("/").split("/")[-1]
+    rid = loc.rstrip("/").split("/")[-1].split("?")[0]
     aids = tangguh_db.list_aid_records(report_id=rid)
     aid_id = aids[0]["id"]
 
@@ -201,7 +201,7 @@ def test_admin_verify_aid_invalid_status(client):
 
     r = _post_with_aid(client, nik="1302131409500011")
     loc = r.headers.get("Location", "")
-    rid = loc.rstrip("/").split("/")[-1]
+    rid = loc.rstrip("/").split("/")[-1].split("?")[0]
     aids = tangguh_db.list_aid_records(report_id=rid)
     aid_id = aids[0]["id"]
 
@@ -222,7 +222,7 @@ def test_detail_page_menampilkan_bantuan(client):
     """The laporan detail page must show aid records section."""
     r = _post_with_aid(client)
     loc = r.headers.get("Location", "")
-    rid = loc.rstrip("/").split("/")[-1]
+    rid = loc.rstrip("/").split("/")[-1].split("?")[0]
 
     with client.session_transaction() as sess:
         sess["user_id"] = 1

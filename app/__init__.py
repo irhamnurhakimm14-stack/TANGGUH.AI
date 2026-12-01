@@ -180,6 +180,45 @@ def create_app():
             demo_probe.update(result='failed',error_type=type(exc).__name__,stage=str(exc)[:100] if isinstance(exc,AssertionError) else 'internal')
         return demo_probe
 
+    progress_probe={}
+    def progress_smoke():
+        """Test isolated synthetic aid workflows and rule behavior, without AI API."""
+        if progress_probe: return progress_probe
+        base='https://localhost'; h={'Origin':base}
+        try:
+            client=app.test_client()
+            assert client.post('/login',base_url=base,headers=h,data={'username':'petugas','password':'petugas123'}).status_code==302, 'login petugas'
+            page=client.get('/bantuan',base_url=base)
+            assert page.status_code==200 and b'Potensi overload: 20 kg' in page.data, 'initial overload'
+            assert client.post('/bantuan',base_url=base,headers=h,data={'action':'need','demo_consent':'on'}).status_code==403, 'petugas cannot set need'
+            assert client.post('/bantuan',base_url=base,headers=h,data={'action':'review','demo_consent':'on','delivery_id':'DEMO-AID-1-2','decision':'setujui'}).status_code==403, 'petugas cannot review'
+            data={'action':'submit','need_id':'DEMO-NEED-2','source_type':'organisasi','donor':'LSM Fiktif Uji','reference':'UJI-123','quantity':'10','kind':'realisasi','demo_consent':'on'}
+            assert client.post('/bantuan',base_url=base,headers=h,data=data).status_code==302,'submit aid'
+            page=client.get('/bantuan',base_url=base)
+            assert page.status_code==200 and b'LSM Fiktif Uji' in page.data,'aid persistence'
+            assert client.post('/bantuan',base_url=base,headers=h,data=data).status_code==302,'duplicate response'
+            page=client.get('/bantuan',base_url=base)
+            assert b'sudah tercatat' in page.data,'duplicate warning'
+            assert client.post('/login',base_url=base,headers=h,data={'username':'admin','password':'admin123'}).status_code==302,'login admin'
+            deny={'action':'review','delivery_id':'DEMO-AID-1-2','decision':'setujui','demo_consent':'on'}
+            assert client.post('/bantuan',base_url=base,headers=h,data=deny).status_code==302,'missing ack response'
+            assert b'Centang konfirmasi' in client.get('/bantuan',base_url=base).data,'missing ack rejected'
+            assert client.post('/bantuan',base_url=base,headers=h,data={**deny,'ack':'on','note':'Bukti fiktif ditinjau; kelebihan dicatat'}).status_code==302,'admin approval'
+            page=client.get('/bantuan',base_url=base)
+            assert b'POTENSI KELEBIHAN' in page.data and b'LSM Fiktif Uji' in page.data,'approval and preserved reports'
+            assert client.get('/ringkasan',base_url=base).status_code==200,'aid summary'
+            other=app.test_client()
+            other.post('/login',base_url=base,headers=h,data={'username':'admin','password':'admin123'})
+            page=other.get('/bantuan',base_url=base)
+            assert b'LSM Fiktif Uji' not in page.data,'workspace isolation'
+            sample={'nama':'Contoh','provinsi':'A','kabupaten':'A','kecamatan':'A','desa':'Sama','deskripsi':'Atap rusak'}
+            assert not rules.find_duplicates(sample,[{**sample,'id':'x','kabupaten':'B'}]),'different regions'
+            assert rules.find_duplicates(sample,[{**sample,'id':'x'}])[0]['code']=='DUP_NAMA','same region'
+            progress_probe.update(overload='pass',roles='pass',submit='pass',persistence='pass',duplicates='pass',approval='pass',summary='pass',isolation='pass',location_rule='pass')
+        except Exception as exc:
+            progress_probe.update(result='failed',error_type=type(exc).__name__,stage=str(exc)[:120] if isinstance(exc,AssertionError) else 'internal')
+        return progress_probe
+
     @app.get('/health')
     def health():
         token = request.headers.get('x-vercel-oidc-token') if config.IS_VERCEL else None
@@ -192,6 +231,8 @@ def create_app():
             status['llm_probe']=gateway_probe['result']
         if config.DEMO_MODE and request.args.get('check')=='demo':
             status['demo_probe']=demo_smoke()
+        if config.DEMO_MODE and request.args.get('check')=='progress':
+            status['progress_probe']=progress_smoke()
         return status
 
     # ---------------------------------------------------------------- Decorator Autentikasi

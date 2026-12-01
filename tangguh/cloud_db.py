@@ -5,17 +5,18 @@ import os, hashlib
 from PIL import Image, ImageOps
 
 @contextmanager
-def connect():
+def connect(migration=False):
     import psycopg
     from psycopg.rows import dict_row
-    with psycopg.connect(os.environ["DATABASE_URL"],row_factory=dict_row,connect_timeout=10) as conn:
+    url = os.environ.get("DATABASE_URL_UNPOOLED", os.environ["DATABASE_URL"]) if migration else os.environ["DATABASE_URL"]
+    with psycopg.connect(url,row_factory=dict_row,connect_timeout=10,prepare_threshold=None) as conn:
         class Adapter:
             def execute(self,query,params=()):
                 return conn.execute(query.replace("?", "%s"),params)
         yield Adapter()
 
 def initialize(schema):
-    with connect() as con:
+    with connect(migration=True) as con:
         con.execute("SELECT pg_advisory_xact_lock(83170321)")
         # Remove SQL comments before splitting; comments may contain semicolons.
         schema="\n".join(line.split("--",1)[0] for line in schema.splitlines())

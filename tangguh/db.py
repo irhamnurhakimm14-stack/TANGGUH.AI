@@ -77,12 +77,13 @@ def connect():
 
 
 def init_db():
+    from .aid import SCHEMA as AID_SCHEMA
     if config.CLOUD_DB:
-        cloud_db.initialize(SCHEMA)
+        cloud_db.initialize(SCHEMA + AID_SCHEMA)
         seed_users()
         return
     with connect() as con:
-        con.executescript(SCHEMA)
+        con.executescript(SCHEMA + AID_SCHEMA)
 
         # Migrasi kolom tambahan pada tabel reports jika database sudah ada sebelumnya
         cols = [c[1] for c in con.execute("PRAGMA table_info(reports)").fetchall()]

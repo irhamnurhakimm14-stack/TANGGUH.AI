@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 IS_VERCEL = os.getenv("VERCEL") == "1"
 CLOUD_DB = bool(os.getenv("DATABASE_URL"))
 DEMO_MODE = IS_VERCEL and not CLOUD_DB
+CLOUD_TEST_MODE = IS_VERCEL and CLOUD_DB and os.getenv("TANGGUH_CLOUD_TEST") == "1" and os.getenv("VERCEL_ENV") != "production"
 if IS_VERCEL and os.getenv("VERCEL_ENV") == "production" and DEMO_MODE:
     raise RuntimeError("Database permanen wajib untuk production.")
 DATA_DIR = Path("/tmp/tangguh-ai/data") if IS_VERCEL else ROOT / "data"

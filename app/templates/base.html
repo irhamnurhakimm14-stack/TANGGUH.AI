@@ -33,6 +33,7 @@
 <a href="/panduan" class="{{ 'on' if p=='/panduan' }}">Panduan</a>
 <div class="disc" style="margin-top:20px">Asesmen setelah lokasi aman. Jangan unggah data identitas korban yang tidak perlu.</div></nav>
 <main>{% with m = get_flashed_messages(with_categories=true) %}{% for cat,msg in m %}<div class="flash {{cat}}">{{ msg }}</div>{% endfor %}{% endwith %}
+{% if cloud_test_mode %}<div class="flash warn"><b>UJI CLOUD POSTGRESQL — DATA FIKTIF SAJA.</b> Laporan tersimpan lintas sesi pada database staging. Jangan masukkan identitas warga, foto nyata atau lokasi sensitif. Klasifikasi visual masih manual.</div>{% endif %}
 {% if demo_mode %}<div class="flash warn"><b>DEMO DATA SINTETIS</b> — maksimal 4 laporan tambahan dalam browser ini. Jangan masukkan data warga sungguhan. Foto lokal; klasifikasi visual manual.</div>{% endif %}
 {% block body %}{% endblock %}
 <p style="color:var(--mute);font-size:12px;margin-top:28px">TANGGUH.AI · Platform Pendataan Pascabencana Nasional · AI hanya menyarankan, keputusan akhir pada verifikator manusia.</p></main></div>

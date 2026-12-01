@@ -1,3 +1,16 @@
 {% extends "base.html" %}{% block body %}<h1>Panduan</h1>
 <div class="card"><ol><li>Isi <b>Input Laporan</b> lengkap dengan foto.</li><li>Sistem memeriksa data (kelengkapan, format NIK/KK/GPS, duplikasi) dan AI menyarankan kategori kerusakan.</li><li>Admin membuka laporan di <b>Verifikasi &amp; Rekap</b>, memperbaiki bila perlu, lalu memutuskan.</li><li>Data terverifikasi masuk <b>Ringkasan AI</b>.</li></ol>
-<div class="disc">Hasil AI adalah rekomendasi awal, bukan penetapan resmi tingkat kerusakan.</div></div>{% endblock %}
+<div class="disc">Hasil AI adalah rekomendasi awal, bukan penetapan resmi tingkat kerusakan.</div></div><div class="card" style="margin-top:16px"><h2>Bagaimana tiga pendekatan AI bekerja?</h2>
+<p><b>Rule-Based AI</b> menjalankan aturan IF–THEN yang dapat diaudit. Error meminta perbaikan; warning membutuhkan tinjauan manusia; lolos bukan bukti kebenaran identitas.</p>
+<table><thead><tr><th>Kondisi (IF)</th><th>Kode / keluaran</th><th>Tindakan</th></tr></thead><tbody>
+<tr><td>Nama, NIK, alamat, deskripsi atau foto wajib kosong saat kirim</td><td>KOSONG / error</td><td>Perbaiki data</td></tr>
+<tr><td>NIK bukan angka, bukan 16 digit, tanggal lahir atau nomor urut tidak valid</td><td>NIK_BUKAN_ANGKA, NIK_PANJANG, NIK_TGL_LAHIR, NIK_URUT_NOL / error</td><td>Perbaiki format; bukan verifikasi Dukcapil</td></tr>
+<tr><td>KK tidak 16 digit atau sama dengan NIK</td><td>KK_FORMAT, NIK_SAMA_KK / error</td><td>Perbaiki data</td></tr>
+<tr><td>GPS tidak terbaca / di luar Indonesia</td><td>GPS_FORMAT, GPS_LUAR_INDONESIA / error</td><td>Periksa koordinat</td></tr>
+<tr><td>Kode provinsi NIK atau GPS di luar Sumbar untuk laporan Sumbar</td><td>NIK_LUAR_WILAYAH, GPS_LUAR_SUMBAR / warning</td><td>Cek domisili/lokasi; tidak otomatis menolak</td></tr>
+<tr><td>NIK/KK sama, nama mirip ≥88% atau deskripsi mirip ≥85% pada lokasi lengkap sama, atau referensi foto identik</td><td>DUP_NIK, DUP_KK, DUP_NAMA, DUP_LOKASI, DUP_FOTO / warning</td><td>Periksa laporan pembanding; tidak otomatis menghapus. Foto identik bergantung pada hash/referensi yang disimpan.</td></tr>
+<tr><td>Kategori dan penanganan tidak konsisten</td><td>KONSISTENSI_PENANGANAN / warning</td><td>Tinjau bersama pihak ahli</td></tr>
+<tr><td>Bantuan diterima + komitmen + laporan menunggu melebihi kebutuhan</td><td>POTENSI OVERLOAD</td><td>Admin memeriksa bukti, mempertimbangkan wilayah alternatif, mencatat alasan sebelum keputusan</td></tr></tbody></table>
+<h3>Predictive AI</h3><p>Eksperimen CLIP + Logistic Regression dua kelas tersedia pada repositori; SmallCNN tiga kelas diuji terpisah dan belum memenuhi kualitas. Pada Vercel klasifikasi visual manual karena bobot model tidak dimuat. Prediksi bukan penilaian keselamatan bangunan.</p>
+<h3>Generative AI</h3><p>Gemini membantu mengurutkan wilayah dari agregat kerusakan terverifikasi; angka ditulis deterministik, fallback jika API gagal. Rekap bantuan dihitung dari aturan, bukan dibuat-buat LLM. Tidak ada data pribadi yang dikirim ke prompt.</p>
+<h3>Human-in-the-Loop</h3><p>Petugas mencatat bantuan dari komunitas, relawan, organisasi, CSR, donatur dan pemerintah. Admin menetapkan kebutuhan dan memverifikasi bukti. Rencana bukan penerimaan; komitmen berubah menjadi diterima hanya setelah konfirmasi. AI tidak mengirim, menolak, atau mengalihkan bantuan sendiri.</p></div>{% endblock %}

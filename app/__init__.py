@@ -22,7 +22,7 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
-from tangguh import config, db, llm, rules, cloud_db, demo_state
+from tangguh import config, db, llm, rules, cloud_db, demo_state, aid
 import re
 from flask import g
 from tangguh.ml import predict
@@ -105,6 +105,7 @@ def create_app():
         with db.connect() as con:
             for i, kat in enumerate(('ringan','ringan','sedang','berat','berat','hanyut'),1):
                 con.execute('INSERT OR IGNORE INTO reports (id,created_at,nama,provinsi,kabupaten,kecamatan,desa,kerusakan_final,status,rules_status) VALUES (?,?,?,?,?,?,?,?,?,?)', (f'TG-DEMO-{i}', '2026-11-24T00:00:00', f'Contoh {i} (sintetis)', 'Sumatera Barat', 'Kabupaten Solok', 'Wilayah Contoh A' if i<=3 else 'Wilayah Contoh B', 'Desa Contoh A' if i<=3 else 'Desa Contoh B', kat, 'terverifikasi','lolos'))
+            aid.seed_demo(con)
     if config.IS_VERCEL:
         app.config.update(STRICT_AUTH=True, SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax', MAX_CONTENT_LENGTH=4*1024*1024)
 
@@ -536,6 +537,7 @@ def create_app():
         rec = {**f, "foto": foto_name, "id": draft["id"] if draft else None}
         required = {
             **rules.DEFAULT_REQUIRED,
+            "nik": "NIK",
             "deskripsi": "Deskripsi kerusakan",
             "foto": "Foto kerusakan"
         }
@@ -788,11 +790,40 @@ def create_app():
         c["temuan"] = len(need)
         return render_template("review.html", rows=rows, st=st, c=c, refs=refs, urgent=urgent, dups=dups)
 
+    @app.route("/bantuan", methods=["GET", "POST"])
+    @role_required("admin","petugas")
+    def aid_board():
+        if request.method=="POST":
+            if config.DEMO_MODE and not request.form.get("demo_consent"):
+                flash("Gunakan data bantuan fiktif dan centang konfirmasi.","error")
+                return redirect(url_for("aid_board"))
+            actor=session.get("role","") if config.DEMO_MODE else str(session.get("user_id",""))
+            action=request.form.get("action")
+            try:
+                if action=="need":
+                    if session.get("role")!="admin": abort(403)
+                    aid.create_need(request.form,actor)
+                    flash("Kebutuhan ditetapkan admin.","ok")
+                elif action=="submit":
+                    _, bal=aid.submit(request.form,actor)
+                    if bal["projected_excess"]:
+                        flash("POTENSI OVERLOAD: proyeksi melebihi kebutuhan. Admin perlu meninjau alokasi.","warn")
+                    else: flash("Laporan bantuan menunggu verifikasi admin.","ok")
+                elif action=="review":
+                    if session.get("role")!="admin": abort(403)
+                    aid.review(request.form.get("delivery_id"),request.form.get("decision"),actor,request.form.get("note"),bool(request.form.get("ack")))
+                    flash("Status bantuan diperbarui admin.","ok")
+                else: abort(400)
+            except ValueError as exc: flash(str(exc),"error")
+            return redirect(url_for("aid_board"))
+        return render_template("aid.html",board=aid.list_board(),items=aid.ITEMS,sources=aid.SOURCES)
+
     @app.route("/ringkasan", methods=["GET", "POST"])
     def summary():
         facts = llm.build_facts(db.list_reports())
         result = llm.summarize(facts, oidc_token=request.headers.get("x-vercel-oidc-token") if config.IS_VERCEL else None) if request.method == "POST" else None
-        return render_template("summary.html", facts=facts, result=result, kab=KABUPATEN)
+        aid_text=aid.summary_lines(aid.list_board())
+        return render_template("summary.html", facts=facts, result=result, kab=KABUPATEN, aid_text=aid_text)
 
     @app.get("/panduan")
     def guide():

@@ -121,8 +121,8 @@ def create_app():
             origin = request.headers.get('Origin') or request.headers.get('Referer') or ''
             if urlsplit(origin).netloc != request.host:
                 abort(403)
-            if config.DEMO_MODE and request.endpoint == 'change_password':
-                return 'Sandi demo tidak dapat diubah.', 403
+            if (config.DEMO_MODE or config.CLOUD_TEST_MODE) and request.endpoint == 'change_password':
+                return 'Sandi akun pengujian tidak dapat diubah dari aplikasi.', 403
 
     @app.teardown_request
     def cleanup_demo(error):
@@ -219,6 +219,69 @@ def create_app():
             progress_probe.update(result='failed',error_type=type(exc).__name__,stage=str(exc)[:120] if isinstance(exc,AssertionError) else 'internal')
         return progress_probe
 
+    def cloud_smoke():
+        """Integration test only on isolated, Vercel-protected synthetic staging.
+        Preserve a labelled fixture for independent SQL verification; no real identities."""
+        base='https://localhost'; headers={'Origin':base}
+        stage='login'
+        result={}
+        try:
+            worker=app.test_client()
+            admin=app.test_client()
+            assert worker.post('/login',base_url=base,headers=headers,data={'username':'petugas','password':os.environ['PETUGAS_PASSWORD']}).status_code==302
+            assert admin.post('/login',base_url=base,headers=headers,data={'username':'admin','password':os.environ['ADMIN_PASSWORD']}).status_code==302
+            result['roles']='pass'
+            stage='unauthenticated'
+            assert app.test_client().get('/bantuan',base_url=base).status_code==302
+            assert worker.get('/laporan/baru',base_url=base).status_code==200
+            result['access']='pass'
+            stage='report submit'
+            marker='UJI CLOUD FIKTIF - BUKAN DATA WARGA'
+            existing=next((r for r in db.list_reports() if r.get('nama')==marker),None)
+            if existing:
+                rid=existing['id']
+            else:
+                from PIL import Image
+                bio=BytesIO()
+                Image.new('RGB',(64,64),(20,140,120)).save(bio,'JPEG');bio.seek(0)
+                form={'nama':marker,'nik':'0000000101900001','provinsi':'Provinsi Fiktif','kabupaten':'Kota Fiktif','kecamatan':'Kecamatan Fiktif','desa':'Desa Fiktif','deskripsi':'Foto warna sintetis, bukan kerusakan nyata','setuju':'on','aksi':'kirim','foto':(bio,'sintetis.jpg')}
+                response=worker.post('/laporan/baru',base_url=base,headers=headers,data=form)
+                assert response.status_code==302
+                rid=urlsplit(response.headers['Location']).path.split('/')[-1]
+            r=db.get_report(rid)
+            assert r and r['nama']==marker
+            result['report_save']='pass'
+            stage='separate admin session'
+            detail=admin.get('/laporan/'+rid,base_url=base)
+            assert detail.status_code==200 and marker.encode() in detail.data
+            result['cross_session']='pass'
+            stage='photo'
+            photo=admin.get('/foto/'+r['foto'],base_url=base)
+            assert photo.status_code==200 and photo.mimetype=='image/jpeg'
+            result['photo_storage']='pass'
+            stage='role and verification'
+            form={'status':'terverifikasi','kerusakan_final':'ringan','penanganan':'Simulasi','catatan':'Verifikasi fiktif untuk pengujian'}
+            assert worker.post('/laporan/'+rid+'/verifikasi',base_url=base,headers=headers,data=form).status_code==403
+            assert admin.post('/laporan/'+rid+'/verifikasi',base_url=base,headers=headers,data=form).status_code==302
+            assert db.get_report(rid)['status']=='terverifikasi'
+            assert worker.get('/laporan/'+rid,base_url=base).status_code==200
+            result['admin_verification']='pass'
+            stage='draft'
+            if not any(r.get('nama')=='DRAFT UJI CLOUD FIKTIF' for r in db.list_reports('draft')):
+                assert worker.post('/laporan/baru',base_url=base,headers=headers,data={'nama':'DRAFT UJI CLOUD FIKTIF','aksi':'draft'}).status_code==302
+            assert b'DRAFT UJI CLOUD FIKTIF' in admin.get('/draft',base_url=base).data
+            result['draft']='pass'
+            stage='aid page'
+            assert admin.get('/bantuan',base_url=base).status_code==200
+            assert worker.get('/bantuan',base_url=base).status_code==200
+            result['aid_page']='pass'
+            assert admin.get('/ringkasan',base_url=base).status_code==200
+            result['summary']='pass'
+            result['report_id']=rid
+        except Exception as e:
+            result.update(result='failed',stage=stage,error_type=type(e).__name__)
+        return result
+
     @app.get('/health')
     def health():
         token = request.headers.get('x-vercel-oidc-token') if config.IS_VERCEL else None
@@ -233,6 +296,16 @@ def create_app():
             status['demo_probe']=demo_smoke()
         if config.DEMO_MODE and request.args.get('check')=='progress':
             status['progress_probe']=progress_smoke()
+        if config.CLOUD_DB:
+            try:
+                with db.connect() as con:
+                    con.execute('SELECT 1 AS ok').fetchone()
+                status['db_connection']='ok'
+            except Exception:
+                status.update(status='error', db_connection='failed')
+                return status,503
+        if config.CLOUD_TEST_MODE and request.args.get('check')=='cloud':
+            status['cloud_probe']=cloud_smoke()
         return status
 
     # ---------------------------------------------------------------- Decorator Autentikasi
@@ -322,6 +395,7 @@ def create_app():
             "user_nama": session.get("nama") or session.get("username"),
             "is_logged_in": bool(session.get("user_id")),
             "demo_mode": config.DEMO_MODE,
+            "cloud_test_mode": config.CLOUD_TEST_MODE,
             "show_demo_accounts": not config.CLOUD_DB,
         }
 

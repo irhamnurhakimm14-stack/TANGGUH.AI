@@ -103,6 +103,8 @@ def review(did,action,actor,note="",ack=False):
             if not note: raise ValueError("Alasan penolakan/pembatalan wajib diisi.")
             new="ditolak"
         else: raise ValueError("Transisi status tidak sah atau laporan sudah diproses.")
+        if new in ("diterima","disetujui") and (not ack or not note):
+            raise ValueError("Centang konfirmasi pemeriksaan dan isi catatan bukti sebelum memverifikasi.")
         other=[x for x in _ship(con,need["id"]) if x["id"]!=did]
         before=balance(need,other)
         if new in ("diterima","disetujui") and old=="menunggu" and d["quantity"]>before["remaining"]:
@@ -115,6 +117,9 @@ def list_board():
         for n in needs:
             n["shipments"]=_ship(con,n["id"])
             n.update(balance(n,n["shipments"]))
+        for n in needs:
+            n["alternatives"]=[x for x in needs if x["id"]!=n["id"] and rules.norm_text(x["incident"])==rules.norm_text(n["incident"]) and x["item"]==n["item"] and x["unit"]==n["unit"] and x["remaining"]>0]
+            n["alternatives"]=[{"desa":x["desa"],"kecamatan":x["kecamatan"],"kabupaten":x["kabupaten"],"provinsi":x["provinsi"],"remaining":x["remaining"]} for x in n["alternatives"]]
     return needs
 def summary_lines(board):
     if not board: return "Belum ada kebutuhan bantuan terverifikasi admin."

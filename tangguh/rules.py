@@ -179,14 +179,14 @@ def normalize_kerusakan(value) -> str:
 
 
 def validate_consistency(rec: dict) -> list[dict]:
-    """Aturan dari pola data SK: rumah hanyut / rusak berat SELALU relokasi."""
+    """Pola historis SK, hanya peringatan; keputusan penanganan oleh ahli."""
     kat = normalize_kerusakan(rec.get("kerusakan"))
     pen = norm_text(rec.get("penanganan"))
     out = []
     if kat in ("hanyut", "berat") and pen and "rehab" in pen:
         out.append(
             issue("KONSISTENSI_PENANGANAN", "warning", "penanganan",
-                  f"Kerusakan '{rec.get('kerusakan')}' biasanya ditangani Relokasi, bukan Rehabilitasi.")
+                  f"Kerusakan '{rec.get('kerusakan')}' memerlukan tinjauan kelayakan penanganan oleh petugas berwenang; kategori saja tidak menentukan relokasi.")
         )
     if not is_blank(rec.get("kerusakan")) and not kat:
         out.append(issue("KERUSAKAN_TAK_DIKENAL", "error", "kerusakan", f"Kategori kerusakan '{rec.get('kerusakan')}' tidak dikenal."))
@@ -214,7 +214,11 @@ def find_duplicates(rec: dict, existing: Iterable[dict], name_threshold: float =
     """
     nik, kk = clean_digits(rec.get("nik")), clean_digits(rec.get("no_kk"))
     nama = norm_text(rec.get("nama"))
-    loc = norm_text(rec.get("desa") or rec.get("nagari") or rec.get("jorong") or rec.get("dusun"))
+    def location(row):
+        village=norm_text(row.get("desa") or row.get("nagari") or row.get("jorong") or row.get("dusun"))
+        if not village: return None
+        return tuple(norm_text(row.get(k)) for k in ("provinsi","kabupaten","kecamatan"))+(village,)
+    loc = location(rec)
     desc = norm_text(rec.get("deskripsi"))
     foto = (rec.get("foto") or "").strip()
 
@@ -223,7 +227,9 @@ def find_duplicates(rec: dict, existing: Iterable[dict], name_threshold: float =
         rid = ex.get("id", ex.get("no"))
         if rec.get("id") is not None and rid == rec.get("id"):
             continue
-        ex_loc = norm_text(ex.get("desa") or ex.get("nagari") or ex.get("jorong") or ex.get("dusun"))
+        if ex.get("is_archived") or ex.get("status") in ("draft","ditolak","duplikat"):
+            continue
+        ex_loc = location(ex)
         ex_desc = norm_text(ex.get("deskripsi"))
         ex_foto = (ex.get("foto") or "").strip()
 

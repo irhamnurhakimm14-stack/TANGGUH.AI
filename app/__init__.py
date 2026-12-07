@@ -181,13 +181,14 @@ def create_app():
 
     @app.get('/health')
     def health():
-        token = request.headers.get('x-vercel-oidc-token') if config.IS_VERCEL else None
-        vision_configured = bool(config.GEMINI_API_KEY) or bool(os.getenv('TANGGUH_GATEWAY') == '1' and (token or os.getenv('VERCEL_OIDC_TOKEN')))
+        # OIDC credentials are server-managed by Vercel; never trust a client-supplied header as a token.
+        token = os.getenv('VERCEL_OIDC_TOKEN') if config.IS_VERCEL else None
+        vision_configured = bool(config.GEMINI_API_KEY) or bool(os.getenv('TANGGUH_GATEWAY') == '1' and token)
         status = {'status':'ok','demo':config.DEMO_MODE,'database':'postgresql' if config.CLOUD_DB else 'sqlite','visual_ai':'gemini_vision' if config.IS_VERCEL and vision_configured else ('local_model' if not config.IS_VERCEL else 'manual'),'gemini_configured':vision_configured}
         # Smoke check only in protected synthetic preview; cached per instance.
         if config.DEMO_MODE and session.get('role')=='admin' and request.args.get('check')=='llm':
             if gateway_probe['result'] is None or time.monotonic()-gateway_probe['at']>300:
-                result=llm.summarize(llm.build_facts(db.list_reports()),oidc_token=token)
+                result=llm.summarize(llm.build_facts(db.list_reports()))
                 gateway_probe.update(at=time.monotonic(),result={'source':result['source'],'note':result['note']})
             status['llm_probe']=gateway_probe['result']
         if config.DEMO_MODE and request.args.get('check')=='demo':
@@ -559,7 +560,6 @@ def create_app():
                     photo_bytes = _load_photo_bytes(foto_name)
                     ai = llm.analyze_damage_image(
                         photo_bytes,
-                        oidc_token=request.headers.get("x-vercel-oidc-token") if config.IS_VERCEL else None,
                     )
                 else:
                     ai = predict.predict_image(config.UPLOAD_DIR / foto_name)
@@ -828,7 +828,7 @@ def create_app():
     @role_required("admin")
     def summary():
         facts = llm.build_facts(db.list_reports())
-        result = llm.summarize(facts, oidc_token=request.headers.get("x-vercel-oidc-token") if config.IS_VERCEL else None) if request.method == "POST" else None
+        result = llm.summarize(facts) if request.method == "POST" else None
         return render_template("summary.html", facts=facts, result=result, kab=KABUPATEN)
 
     @app.get("/panduan")

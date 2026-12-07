@@ -57,3 +57,27 @@ def test_visual_json_requires_exact_json_object():
     import pytest
     with pytest.raises(Exception):
         llm._parse_model_json('Hasil analisis: {"damage_severity":"mild"}')
+
+
+def test_gateway_403_payment_verification_message_is_actionable():
+    class FakeResponse:
+        status_code = 403
+        def json(self):
+            return {"error": {"code": "customer_verification_required",
+                              "message": "Add a credit card to use free AI Gateway credit."}}
+
+    note = llm._safe_ai_http_error_note(FakeResponse(), service="Vercel AI Gateway")
+    assert "metode pembayaran" in note.lower()
+    assert "AI Gateway" in note
+    assert "credit card" not in note.lower()
+
+
+def test_gateway_403_generic_message_does_not_leak_upstream_body():
+    class FakeResponse:
+        status_code = 403
+        def json(self):
+            return {"error": {"message": "private upstream details and token=secret"}}
+
+    note = llm._safe_ai_http_error_note(FakeResponse(), service="Vercel AI Gateway")
+    assert "HTTP 403" in note
+    assert "secret" not in note

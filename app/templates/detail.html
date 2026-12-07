@@ -211,7 +211,7 @@
       {% if r.ai_model %}<small style="display:block;margin-top:8px;color:var(--mute)">Model: {{ r.ai_model }}</small>{% endif %}
       {% if r.ai_note and r.kerusakan_ai %}<p style="font-size:12px;line-height:1.45;margin:8px 0 0">{{ r.ai_note }}</p>{% endif %}
       <div style="margin-top:8px;font-size:11px;color:var(--mute);line-height:1.4">
-        * Untuk deployment cloud, analisis foto memakai Gemini Vision dengan taksonomi severity MEDIC (little/no damage, mild, severe). Pemetaan ke Ringan/Sedang/Berat hanya perkiraan dan tidak identik dengan standar penilaian resmi Indonesia. Foto ZIP MEDIC yang dikirim belum menyertakan label dan belum dipakai untuk fine-tuning model ini.
+        * Untuk deployment cloud, analisis foto memakai Gemini Vision dengan taksonomi severity MEDIC (little/no damage, mild, severe). Pemetaan `mild`/`severe` ke Sedang/Berat hanya perkiraan dan tidak identik dengan standar penilaian resmi Indonesia. Label `little_or_none` tidak otomatis menjadi Rusak Ringan dan meminta verifikasi manual. Foto ZIP MEDIC yang dikirim belum menyertakan label dan belum dipakai untuk fine-tuning model ini.
         Keputusan akhir tetap pada verifikator manusia; kategori Hanyut/Hilang ditetapkan berdasarkan bukti lapangan.
       </div>
     </div>

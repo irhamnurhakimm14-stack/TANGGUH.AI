@@ -98,7 +98,7 @@ EXPLANATIONS = {
 
 
 def explain_findings(findings: list[dict]) -> list[dict]:
-    """Tambahkan alasan dan rekomendasi; keluaran tetap memuat kontrak issue lama."""
+    """Tambahkan pesan, alasan, saran, dan ID aturan agar keputusan dapat diaudit."""
     explained = []
     for finding in findings:
         item = dict(finding)
@@ -112,5 +112,11 @@ def explain_findings(findings: list[dict]) -> list[dict]:
         item["message"] = template["message"].format(**params)
         item["explanation"] = template["explanation"]
         item["recommendation"] = template["recommendation"]
+        # Message tampil di template lama; sertakan penjelasan ringkas di sana
+        # agar manfaat Explanation Engine terlihat tanpa memutus kompatibilitas UI.
+        item["message"] = (
+            f'{item["message"]} Alasan: {item["explanation"]} '
+            f'Tindakan: {item["recommendation"]}'
+        )
         explained.append(item)
     return explained

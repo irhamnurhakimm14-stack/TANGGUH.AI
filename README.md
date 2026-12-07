@@ -59,7 +59,7 @@ Model CLIP lokal yang ada menggunakan dua kelas rekomendasi (Ringan vs Sedang/Be
 
 ## 4. Dataset MEDIC
 
-Notebook training resmi: `notebooks/train_medic_colab.ipynb`. Notebook mengunduh `QCRI/MEDIC` dari Hugging Face dan memakai split train/dev/test yang disediakan dataset, dengan tiga label severity: `little_or_none`, `mild`, dan `severe`.
+Notebook training resmi: `notebooks/train_medic_colab.ipynb`. Notebook mengunduh `QCRI/MEDIC` dari Hugging Face dan memakai split train/dev/test yang disediakan dataset, dengan tiga label severity: `little_or_none`, `mild`, dan `severe`. `little_or_none` tidak otomatis dipetakan ke Rusak Ringan karena dapat berarti tidak ada kerusakan; hasil tersebut meminta verifikasi manual. `mild` dan `severe` hanya dipetakan secara perkiraan ke Sedang dan Berat.
 
 **Penting tentang ZIP foto yang dikirim untuk proyek:** arsip berisi 119 file JPG tanpa berkas label/annotations. Karena tidak ada label yang bisa dipasangkan secara terverifikasi, foto tersebut tidak digunakan untuk supervised training. Notebook memakai data resmi MEDIC yang memiliki label.
 

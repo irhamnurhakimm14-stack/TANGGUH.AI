@@ -580,7 +580,7 @@ def create_app():
             ))
         rec["kerusakan_ai"] = ai.get("label") if ai else None
         rec["ai_confidence"] = ai.get("confidence") if ai else None
-        rec["ai_model"] = ai.get("model_name") if ai else None
+        rec["ai_model"] = (ai.get("model_name") or ("Model visi komputer lokal" if not config.IS_VERCEL else "Gemini Vision")) if ai else None
         rec["ai_note"] = ai.get("note") if ai else None
         rstatus = rules.status_from_issues(issues)
         if draft:

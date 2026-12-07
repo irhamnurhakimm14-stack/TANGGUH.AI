@@ -87,3 +87,205 @@ def summarize(facts,caller=None,oidc_token=None):
         return fail(f"Gemini API HTTP {status}; ringkasan template digunakan.")
     except Exception as e: return fail(f"Rencana Gemini gagal atau tidak valid ({type(e).__name__}); ringkasan template digunakan.")
     return {"text":template_summary(facts,order),"source":"gemini","note":"Gemini menyusun urutan wilayah; fakta dirender dari database. Wajib tinjauan petugas."}
+
+
+# --- Analisis foto berbasis multimodal (Gemini Vision) ---
+# Taksonomi severity MEDIC dipakai sebagai referensi visual, bukan klaim bahwa
+# model Gemini telah di-fine-tune menggunakan arsip foto ZIP milik pengguna.
+
+import base64
+
+
+MEDIC_TO_TANGGUH = {
+    "little_or_none": "ringan",
+    "mild": "sedang",
+    "severe": "berat",
+}
+MEDIC_MODEL_LABEL = "Gemini Vision · referensi severity MEDIC"
+
+
+def normalise_medic_severity(payload):
+    """Validasi output terstruktur model dan petakan kelas MEDIC secara eksplisit."""
+    if not isinstance(payload, dict):
+        raise ValueError("Respons model bukan objek JSON.")
+
+    severity = str(payload.get("damage_severity", "")).strip().lower()
+    allowed = {"little_or_none", "mild", "severe", "uncertain", "not_applicable"}
+    if severity not in allowed:
+        raise ValueError("Label severity tidak dikenal.")
+
+    relevant = payload.get("relevant_structure_visible")
+    if type(relevant) is not bool:
+        raise ValueError("Status relevansi visual tidak valid.")
+
+    confidence = payload.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise ValueError("Skor keyakinan tidak valid.")
+    confidence = max(0.0, min(1.0, float(confidence)))
+
+    evidence = payload.get("visual_evidence", [])
+    if not isinstance(evidence, list):
+        evidence = []
+    evidence = [str(x).strip()[:160] for x in evidence if str(x).strip()][:3]
+
+    if not relevant or severity in {"uncertain", "not_applicable"}:
+        note = str(payload.get("note") or
+                   "Foto belum memperlihatkan kerusakan bangunan/infrastruktur secara cukup jelas; perlu pemeriksaan manual.").strip()
+        if evidence:
+            note += " Bukti visual: " + "; ".join(evidence)
+        return {
+            "status": "tidak_yakin",
+            "label": None,
+            "confidence": confidence,
+            "probs": {},
+            "classes": list(MEDIC_TO_TANGGUH.values()),
+            "model_name": MEDIC_MODEL_LABEL,
+            "note": note[:700],
+        }
+
+    label = MEDIC_TO_TANGGUH[severity]
+    severity_text = {
+        "little_or_none": "MEDIC: sedikit atau tidak ada kerusakan",
+        "mild": "MEDIC: kerusakan ringan",
+        "severe": "MEDIC: kerusakan berat",
+    }[severity]
+    mapping_note = {
+        "little_or_none": "dipetakan ke rekomendasi terendah (Rusak Ringan)",
+        "mild": "dipetakan ke rekomendasi Rusak Sedang",
+        "severe": "dipetakan ke rekomendasi Rusak Berat",
+    }[severity]
+    note = f"{severity_text}; {mapping_note}. Pemetaan MEDIC tidak identik dengan standar penilaian resmi Indonesia."
+    if evidence:
+        note += " Bukti visual: " + "; ".join(evidence)
+    note += " Keputusan akhir tetap pada petugas/admin."
+    status = "ok" if confidence >= 0.60 else "tidak_yakin"
+    if status == "tidak_yakin":
+        note += " Skor keyakinan estimatif di bawah 60%; wajib diperiksa manual."
+
+    return {
+        "status": status,
+        "label": label,
+        "confidence": confidence,
+        "probs": {},
+        "classes": list(MEDIC_TO_TANGGUH.values()),
+        "model_name": MEDIC_MODEL_LABEL,
+        "note": note[:700],
+    }
+
+
+def _parse_model_json(raw):
+    if not isinstance(raw, str):
+        raise ValueError("Konten respons AI tidak berupa teks.")
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1]
+        if text.endswith("```"):
+            text = text[:-3].strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("JSON hasil analisis tidak ditemukan.")
+    return json.loads(text[start:end + 1])
+
+
+def analyze_damage_image(image_bytes, oidc_token=None, mime_type="image/jpeg"):
+    """Analisis gambar saja; tidak mengirim NIK, nama, alamat, atau koordinat ke model."""
+    if not isinstance(image_bytes, (bytes, bytearray)) or not image_bytes:
+        return {
+            "status": "error", "label": None, "confidence": None, "probs": {},
+            "classes": [], "model_name": MEDIC_MODEL_LABEL,
+            "note": "Berkas foto tidak dapat dibaca untuk analisis AI.",
+        }
+    if len(image_bytes) > 3 * 1024 * 1024:
+        return {
+            "status": "error", "label": None, "confidence": None, "probs": {},
+            "classes": [], "model_name": MEDIC_MODEL_LABEL,
+            "note": "Foto melebihi batas aman analisis visual (3 MB).",
+        }
+    if mime_type not in {"image/jpeg", "image/png", "image/webp"}:
+        mime_type = "image/jpeg"
+
+    gateway_enabled = os.getenv("TANGGUH_GATEWAY") == "1"
+    token = (oidc_token or os.getenv("VERCEL_OIDC_TOKEN")) if gateway_enabled else None
+    if not config.GEMINI_API_KEY and not token:
+        return {
+            "status": "model_tidak_tersedia", "label": None, "confidence": None,
+            "probs": {}, "classes": [], "model_name": MEDIC_MODEL_LABEL,
+            "note": "Layanan AI visual belum dikonfigurasi. Petugas/admin tetap dapat menilai foto secara manual.",
+        }
+
+    prompt = (
+        "Anda membantu asesmen visual pascabencana. Nilai hanya kerusakan yang benar-benar tampak "
+        "pada bangunan atau infrastruktur permanen (misalnya rumah, gedung, jalan, jembatan, atau utilitas). "
+        "Jangan mengarang kerusakan yang tidak terlihat. Gunakan taksonomi severity MEDIC: "
+        "little_or_none = sedikit/tidak ada kerusakan; mild = kerusakan ringan; severe = kerusakan berat. "
+        "Jika foto tidak relevan, bukan bangunan/infrastruktur, terlalu kabur, atau bukti tidak cukup, "
+        "gunakan not_applicable atau uncertain dan relevant_structure_visible=false. "
+        "Kembalikan JSON saja dengan skema: "
+        '{"damage_severity":"little_or_none|mild|severe|uncertain|not_applicable",'
+        '"relevant_structure_visible":true, "confidence":0.0, '
+        '"visual_evidence":["bukti visual singkat"], "note":"catatan singkat"}. '
+        "Confidence adalah perkiraan model, bukan probabilitas yang telah dikalibrasi. "
+        "Jangan gunakan informasi identitas atau lokasi; nilai foto saja."
+    )
+
+    encoded = base64.b64encode(bytes(image_bytes)).decode("ascii")
+    try:
+        if config.GEMINI_API_KEY:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{config.GEMINI_MODEL}:generateContent"
+            body = {
+                "contents": [{"parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": mime_type, "data": encoded}},
+                ]}],
+                "generationConfig": {
+                    "temperature": 0.1,
+                    "responseMimeType": "application/json",
+                    "maxOutputTokens": 400,
+                },
+            }
+            response = requests.post(
+                url, headers={"x-goog-api-key": config.GEMINI_API_KEY},
+                json=body, timeout=18,
+            )
+            response.raise_for_status()
+            raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+        else:
+            data_url = f"data:{mime_type};base64,{encoded}"
+            body = {
+                "model": "google/gemini-3.1-flash-lite",
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": data_url}},
+                    ],
+                }],
+                "temperature": 0.1,
+                "max_tokens": 400,
+                "response_format": {"type": "json_object"},
+            }
+            response = requests.post(
+                "https://ai-gateway.vercel.sh/v1/chat/completions",
+                headers={"Authorization": "Bearer " + token},
+                json=body, timeout=18,
+            )
+            response.raise_for_status()
+            raw = response.json()["choices"][0]["message"]["content"]
+
+        result = normalise_medic_severity(_parse_model_json(raw))
+        return result
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "unknown"
+        return {
+            "status": "error", "label": None, "confidence": None, "probs": {},
+            "classes": [], "model_name": MEDIC_MODEL_LABEL,
+            "note": f"Analisis visual gagal diproses oleh layanan AI (HTTP {status}). Foto tetap dapat diperiksa manual.",
+        }
+    except Exception as exc:
+        return {
+            "status": "error", "label": None, "confidence": None, "probs": {},
+            "classes": [], "model_name": MEDIC_MODEL_LABEL,
+            "note": f"Analisis visual tidak berhasil ({type(exc).__name__}). Foto tetap dapat diperiksa manual.",
+        }

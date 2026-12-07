@@ -1,5 +1,6 @@
 """Verified aggregates -> Gemini JSON plan -> deterministic Indonesian summary."""
 import json
+import math
 import os
 from collections import Counter
 import requests
@@ -118,24 +119,32 @@ def normalise_medic_severity(payload):
         raise ValueError("Status relevansi visual tidak valid.")
 
     confidence = payload.get("confidence")
-    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
-        raise ValueError("Skor keyakinan tidak valid.")
-    confidence = max(0.0, min(1.0, float(confidence)))
+    if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not math.isfinite(float(confidence)) or not 0.0 <= float(confidence) <= 1.0):
+        raise ValueError("Skor keyakinan harus berupa angka finite antara 0 dan 1.")
+    confidence = float(confidence)
 
     evidence = payload.get("visual_evidence", [])
     if not isinstance(evidence, list):
         evidence = []
-    evidence = [str(x).strip()[:160] for x in evidence if str(x).strip()][:3]
+    evidence = [
+        "".join(ch for ch in item.strip() if ch.isprintable())[:160]
+        for item in evidence if isinstance(item, str) and item.strip()
+    ][:3]
 
     if not relevant or severity in {"little_or_none", "uncertain", "not_applicable"}:
         if severity == "little_or_none":
-            note = str(payload.get("note") or
-                       "MEDIC menunjukkan sedikit atau tidak ada kerusakan. Kelas ini tidak otomatis disamakan dengan Rusak Ringan; perlu verifikasi manual.").strip()
+            raw_note = payload.get("note")
+            note = raw_note.strip() if isinstance(raw_note, str) and raw_note.strip() else (
+                "MEDIC menunjukkan sedikit atau tidak ada kerusakan. Kelas ini tidak otomatis disamakan dengan Rusak Ringan; perlu verifikasi manual."
+            )
             if "tidak otomatis disamakan" not in note.lower():
                 note += " Label MEDIC little_or_none tidak otomatis disamakan dengan Rusak Ringan; perlu verifikasi manual."
         else:
-            note = str(payload.get("note") or
-                       "Foto belum memperlihatkan kerusakan bangunan/infrastruktur secara cukup jelas; perlu pemeriksaan manual.").strip()
+            raw_note = payload.get("note")
+            note = raw_note.strip() if isinstance(raw_note, str) and raw_note.strip() else (
+                "Foto belum memperlihatkan kerusakan bangunan/infrastruktur secara cukup jelas; perlu pemeriksaan manual."
+            )
         if evidence:
             note += " Bukti visual: " + "; ".join(evidence)
         return {
@@ -177,8 +186,9 @@ def normalise_medic_severity(payload):
 
 
 def _parse_model_json(raw):
-    if not isinstance(raw, str):
-        raise ValueError("Konten respons AI tidak berupa teks.")
+    """Terima hanya satu objek JSON valid; tolak key duplikat dan konstanta non-finite."""
+    if not isinstance(raw, str) or len(raw) > 12000:
+        raise ValueError("Konten respons AI tidak valid atau terlalu besar.")
     text = raw.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[-1]
@@ -186,10 +196,22 @@ def _parse_model_json(raw):
             text = text[:-3].strip()
         if text.lower().startswith("json"):
             text = text[4:].strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("JSON hasil analisis tidak ditemukan.")
-    return json.loads(text[start:end + 1])
+
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Key JSON duplikat.")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError("Konstanta JSON non-finite tidak diizinkan.")
+
+    payload = json.loads(text, object_pairs_hook=unique_keys, parse_constant=reject_constant)
+    if type(payload) is not dict:
+        raise ValueError("Respons AI harus berupa objek JSON.")
+    return payload
 
 
 def analyze_damage_image(image_bytes, oidc_token=None, mime_type="image/jpeg"):

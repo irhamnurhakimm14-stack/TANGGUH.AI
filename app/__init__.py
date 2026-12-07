@@ -825,6 +825,7 @@ def create_app():
         return render_template("review.html", rows=rows, st=st, c=c, refs=refs, urgent=urgent, dups=dups)
 
     @app.route("/ringkasan", methods=["GET", "POST"])
+    @role_required("admin")
     def summary():
         facts = llm.build_facts(db.list_reports())
         result = llm.summarize(facts, oidc_token=request.headers.get("x-vercel-oidc-token") if config.IS_VERCEL else None) if request.method == "POST" else None

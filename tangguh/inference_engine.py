@@ -81,7 +81,7 @@ def infer(facts: dict, rules: Iterable[dict]) -> list[dict]:
             "explanation_key": then["explanation_key"],
             "params": params,
         }
-        if "ref_id" in params:
+        if "ref_id" in params and params["ref_id"] is not None:
             result["ref_id"] = params["ref_id"]
         conclusions.append(result)
         if group:

@@ -195,19 +195,24 @@
     {% endif %}
 
     <div class="ai">
-      <small style="color:var(--mute);font-weight:700">HASIL KLASIFIKASI AI (rekomendasi)</small>
+      <small style="color:var(--mute);font-weight:700">ANALISIS VISUAL AI (REKOMENDASI AWAL)</small>
       {% if r.kerusakan_ai %}
       <div class="big">{{ r.kerusakan_ai|kat }}</div>
+      {% if r.ai_confidence is not none %}
       <div class="bar"><i style="width:{{ (r.ai_confidence*100)|round }}%"></i></div>
-      <small style="display:block;margin-top:4px">Keyakinan model: <b>{{ (r.ai_confidence*100)|round }}%</b></small>
-      {% if r.ai_confidence and r.ai_confidence < 0.60 %}
-      <div style="margin-top:6px"><span class="chip amber">Perlu Pemeriksaan Khusus (Keyakinan &lt; 60%)</span></div>
+      <small style="display:block;margin-top:4px">Skor keyakinan estimatif: <b>{{ (r.ai_confidence*100)|round }}%</b></small>
+      {% endif %}
+      {% if r.ai_confidence is not none and r.ai_confidence < 0.60 %}
+      <div style="margin-top:6px"><span class="chip amber">Perlu pemeriksaan manual (skor estimatif &lt; 60%)</span></div>
       {% endif %}
       {% else %}
-      <p style="margin:6px 0;color:var(--mute)">Belum ada rekomendasi AI (model belum dipasang atau tidak ada foto). Tentukan manual.</p>
+      <p style="margin:6px 0;color:var(--mute)">{{ r.ai_note or 'Belum ada rekomendasi AI. Tentukan kategori melalui pemeriksaan petugas/admin.' }}</p>
       {% endif %}
+      {% if r.ai_model %}<small style="display:block;margin-top:8px;color:var(--mute)">Model: {{ r.ai_model }}</small>{% endif %}
+      {% if r.ai_note and r.kerusakan_ai %}<p style="font-size:12px;line-height:1.45;margin:8px 0 0">{{ r.ai_note }}</p>{% endif %}
       <div style="margin-top:8px;font-size:11px;color:var(--mute);line-height:1.4">
-        * Model AI dilatih dengan 2 kelas (Rusak Ringan vs Rusak Sedang/Berat). Verifikator manusia menentukan kategori spesifik akhir (Ringan, Sedang, atau Berat), serta Hanyut/Hilang.
+        * Untuk deployment cloud, analisis foto memakai Gemini Vision dengan taksonomi severity MEDIC (little/no damage, mild, severe). Pemetaan ke Ringan/Sedang/Berat hanya perkiraan dan tidak identik dengan standar penilaian resmi Indonesia. Foto ZIP MEDIC yang dikirim belum menyertakan label dan belum dipakai untuk fine-tuning model ini.
+        Keputusan akhir tetap pada verifikator manusia; kategori Hanyut/Hilang ditetapkan berdasarkan bukti lapangan.
       </div>
     </div>
 

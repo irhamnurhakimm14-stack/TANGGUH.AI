@@ -1,4 +1,4 @@
-"""TANGGUH.AI forward-chaining expert system: facts -> rules -> explanations."""
+"""TANGGUH.AI production-rule expert system: facts -> rules -> explanations."""
 
 from __future__ import annotations
 

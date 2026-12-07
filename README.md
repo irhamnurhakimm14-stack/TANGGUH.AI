@@ -1,15 +1,17 @@
 # TANGGUH.AI
 
-Aplikasi web pendataan kerusakan rumah pascabencana (Kab. Solok) dengan tiga fungsi AI:
+Aplikasi web pendataan kerusakan rumah pascabencana (Kab. Solok) dengan tiga pendekatan kecerdasan berbantuan:
 
 | Pendekatan | Modul | Fungsi |
 |---|---|---|
-| **Rule-Based** | `tangguh/rules.py`, `batch.py` | Cek kelengkapan, format NIK/KK/GPS, duplikasi, konsistensi, dan selisih rekap vs detail |
+| **Symbolic AI / Expert System** | `tangguh/knowledge_base.py`, `inference_engine.py`, `explanation_engine.py` | Knowledge Base IF-THEN, inferensi fakta, prioritas aturan, penjelasan alasan dan rekomendasi |
 | **Predictive** | `tangguh/ml/` | MobileNetV2 (transfer learning): foto → ringan / sedang / berat (rekomendasi awal) |
 | **Generative** | `tangguh/llm.py` | Ringkasan situasi dari data **terverifikasi** (Gemini gratis, angka dicek terhadap database) |
 
-Alur: Input laporan → Rule-Based → CNN → **verifikasi admin** → data terverifikasi → ringkasan LLM.
-AI hanya menyarankan; keputusan akhir selalu manusia.
+Alur: Input laporan → Expert System (validasi aturan) + CNN (rekomendasi visual) → **verifikasi petugas/admin** → data terverifikasi → ringkasan LLM.
+Expert System dan model visual hanya memberi temuan/rekomendasi; keputusan akhir selalu manusia.
+
+Dokumentasi arsitektur expert system: `docs/RULE_BASED_EXPERT_SYSTEM.md`.
 
 Stack gratis: Python, Flask, SQLite (satu file, tanpa instal), Gemini API free tier, TensorFlow/Keras.
 

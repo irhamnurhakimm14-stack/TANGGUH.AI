@@ -1,11 +1,13 @@
 """Database SQLite (gratis, tanpa instalasi; satu file data/tangguh.sqlite3)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -252,6 +254,59 @@ def init_db():
         )
         """)
 
+        # Tabel multi-foto laporan
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS report_photos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            report_id TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            urutan INTEGER NOT NULL DEFAULT 1,
+            ai_label TEXT,
+            ai_confidence REAL,
+            file_hash TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(report_id) REFERENCES reports(id)
+        )
+        """)
+
+        # Migrasi non-destruktif: salin foto lama dari reports.foto ke report_photos
+        existing_photo_reports = {
+            r["report_id"]
+            for r in con.execute("SELECT DISTINCT report_id FROM report_photos").fetchall()
+        }
+        legacy_rows = con.execute(
+            "SELECT id, foto, kerusakan_ai, ai_confidence, created_at FROM reports "
+            "WHERE foto IS NOT NULL AND TRIM(foto) != ''"
+        ).fetchall()
+        for lr in legacy_rows:
+            rid = lr["id"]
+            if rid in existing_photo_reports:
+                continue
+            fname = (lr["foto"] or "").strip()
+            if not fname:
+                continue
+            fhash = ""
+            try:
+                fpath = config.UPLOAD_DIR / fname
+                if fpath.is_file():
+                    fhash = hashlib.sha256(fpath.read_bytes()).hexdigest()
+            except Exception:
+                pass
+            con.execute(
+                """INSERT INTO report_photos
+                   (report_id, filename, urutan, ai_label, ai_confidence, file_hash, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    rid,
+                    fname,
+                    1,
+                    lr["kerusakan_ai"],
+                    lr["ai_confidence"],
+                    fhash,
+                    lr["created_at"] or datetime.now().isoformat(timespec="seconds"),
+                ),
+            )
+
     seed_users()
 
 
@@ -382,18 +437,54 @@ def insert_report(rec: dict, issues: list[dict], rules_status: str) -> str:
         return rid
 
 
+def _attach_photos(d: dict, photos: list[dict]) -> dict:
+    if photos:
+        d["photos"] = photos
+        if not d.get("foto"):
+            d["foto"] = photos[0]["filename"]
+    elif d.get("foto"):
+        d["photos"] = [{
+            "id": None,
+            "report_id": d["id"],
+            "filename": d["foto"],
+            "urutan": 1,
+            "ai_label": d.get("kerusakan_ai"),
+            "ai_confidence": d.get("ai_confidence"),
+            "file_hash": "",
+            "created_at": d.get("created_at"),
+        }]
+    else:
+        d["photos"] = []
+    return d
+
+
 def get_report(rid: str):
     with connect() as con:
         r = con.execute("SELECT * FROM reports WHERE id=?", (rid,)).fetchone()
-    return _row(r) if r else None
+        if not r:
+            return None
+        photos = [
+            dict(p)
+            for p in con.execute(
+                "SELECT * FROM report_photos WHERE report_id=? ORDER BY urutan ASC, id ASC",
+                (rid,),
+            ).fetchall()
+        ]
+    return _attach_photos(_row(r), photos)
 
 
 def list_reports(status: str | None = None, limit: int | None = None) -> list[dict]:
     """Mengambil daftar laporan dengan filter status atau arsip."""
     with connect() as con:
         raw_rows = con.execute("SELECT * FROM reports ORDER BY created_at DESC, id DESC").fetchall()
+        raw_photos = con.execute("SELECT * FROM report_photos ORDER BY urutan ASC, id ASC").fetchall()
 
-    all_reports = [_row(r) for r in raw_rows]
+    photos_by_rep: dict[str, list[dict]] = {}
+    for p in raw_photos:
+        pd = dict(p)
+        photos_by_rep.setdefault(pd["report_id"], []).append(pd)
+
+    all_reports = [_attach_photos(_row(r), photos_by_rep.get(r["id"], [])) for r in raw_rows]
 
     if status == "draft":
         return [r for r in all_reports if r["status"] == "draft"]
@@ -560,21 +651,154 @@ def update_issues(rid: str, issues: list[dict], rules_status: str, catatan: str 
                         (json.dumps(issues, ensure_ascii=False), rules_status, catatan, rid))
 
 
-def delete_draft(rid: str) -> dict | None:
-    """Hapus HANYA laporan berstatus draft."""
+def _remove_unreferenced_files(con, filenames: set[str], upload_dir: Path | None = None):
+    up_dir = upload_dir or config.UPLOAD_DIR
+    for fname in filenames:
+        if not fname:
+            continue
+        still_used_photos = con.execute(
+            "SELECT 1 FROM report_photos WHERE filename=? LIMIT 1", (fname,)
+        ).fetchone()
+        still_used_reports = con.execute(
+            "SELECT 1 FROM reports WHERE foto=? LIMIT 1", (fname,)
+        ).fetchone()
+        if not still_used_photos and not still_used_reports:
+            try:
+                (up_dir / Path(fname).name).unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+def delete_draft(rid: str, upload_dir: Path | None = None) -> dict | None:
+    """Hapus HANYA laporan berstatus draft beserta foto dan catatan bantuannya."""
     r = get_report(rid)
     if not r or r["status"] != "draft":
         return None
     with connect() as con:
+        photo_rows = con.execute(
+            "SELECT filename FROM report_photos WHERE report_id=?", (rid,)
+        ).fetchall()
+        filenames = {row["filename"] for row in photo_rows if row["filename"]}
+        if r.get("foto"):
+            filenames.add(r["foto"])
+        con.execute("DELETE FROM report_photos WHERE report_id=?", (rid,))
+        con.execute("DELETE FROM aid_records WHERE report_id=?", (rid,))
         con.execute("DELETE FROM reports WHERE id=? AND status='draft'", (rid,))
+        _remove_unreferenced_files(con, filenames, upload_dir=upload_dir)
     return r
 
 
-def delete_report_admin(rid: str) -> bool:
-    """Penghapusan oleh admin dengan hak istimewa (bila diperlukan)."""
+def delete_report_admin(rid: str, upload_dir: Path | None = None) -> bool:
+    """Penghapusan oleh admin beserta seluruh foto dan catatan bantuan terkait."""
+    r = get_report(rid)
     with connect() as con:
+        photo_rows = con.execute(
+            "SELECT filename FROM report_photos WHERE report_id=?", (rid,)
+        ).fetchall()
+        filenames = {row["filename"] for row in photo_rows if row["filename"]}
+        if r and r.get("foto"):
+            filenames.add(r["foto"])
+        con.execute("DELETE FROM report_photos WHERE report_id=?", (rid,))
+        con.execute("DELETE FROM aid_records WHERE report_id=?", (rid,))
         con.execute("DELETE FROM reports WHERE id=?", (rid,))
+        _remove_unreferenced_files(con, filenames, upload_dir=upload_dir)
         return True
+
+
+# -----------------------------------------------------------------------------
+# Manajemen Multi-Foto Laporan (report_photos)
+# -----------------------------------------------------------------------------
+
+def list_report_photos(report_id: str) -> list[dict]:
+    """Mengambil daftar foto untuk satu laporan, urut berdasarkan urutan."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT * FROM report_photos WHERE report_id=? ORDER BY urutan ASC, id ASC",
+            (report_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_report_photo(photo_id: int) -> dict | None:
+    """Mengambil detail satu foto laporan."""
+    with connect() as con:
+        r = con.execute("SELECT * FROM report_photos WHERE id=?", (photo_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def insert_report_photo(
+    report_id: str,
+    filename: str,
+    urutan: int = 1,
+    ai_label: str | None = None,
+    ai_confidence: float | None = None,
+    file_hash: str = "",
+    created_at: str | None = None,
+) -> int:
+    """Menyimpan satu foto baru ke tabel report_photos."""
+    with connect() as con:
+        cur = con.cursor()
+        cur.execute(
+            """INSERT INTO report_photos
+               (report_id, filename, urutan, ai_label, ai_confidence, file_hash, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                report_id,
+                filename,
+                int(urutan),
+                ai_label,
+                ai_confidence,
+                file_hash or "",
+                created_at or datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        return cur.lastrowid
+
+
+def update_report_photo_ai(photo_id: int, ai_label: str | None, ai_confidence: float | None):
+    """Memperbarui hasil klasifikasi AI pada satu foto."""
+    with connect() as con:
+        con.execute(
+            "UPDATE report_photos SET ai_label=?, ai_confidence=? WHERE id=?",
+            (ai_label, ai_confidence, photo_id),
+        )
+
+
+def sync_primary_photo(report_id: str):
+    """Rapikan urutan foto (1..N) dan sinkronkan kolom reports.foto ke foto urutan 1."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id, filename, urutan FROM report_photos WHERE report_id=? ORDER BY urutan ASC, id ASC",
+            (report_id,),
+        ).fetchall()
+        for idx, row in enumerate(rows, start=1):
+            if row["urutan"] != idx:
+                con.execute("UPDATE report_photos SET urutan=? WHERE id=?", (idx, row["id"]))
+        primary = rows[0]["filename"] if rows else None
+        con.execute("UPDATE reports SET foto=? WHERE id=?", (primary, report_id))
+
+
+def delete_report_photo(photo_id: int, upload_dir: Path | None = None) -> dict | None:
+    """Menghapus 1 foto dari draft/laporan, menghapus file fisiknya, lalu menyinkronkan foto utama."""
+    with connect() as con:
+        row = con.execute("SELECT * FROM report_photos WHERE id=?", (photo_id,)).fetchone()
+        if not row:
+            return None
+        photo = dict(row)
+        rid = photo["report_id"]
+        con.execute("DELETE FROM report_photos WHERE id=?", (photo_id,))
+        remaining = con.execute(
+            "SELECT id, filename, urutan FROM report_photos WHERE report_id=? ORDER BY urutan ASC, id ASC",
+            (rid,),
+        ).fetchall()
+        for idx, rem in enumerate(remaining, start=1):
+            if rem["urutan"] != idx:
+                con.execute("UPDATE report_photos SET urutan=? WHERE id=?", (idx, rem["id"]))
+        primary = remaining[0]["filename"] if remaining else None
+        con.execute("UPDATE reports SET foto=? WHERE id=?", (primary, rid))
+        if photo.get("filename"):
+            _remove_unreferenced_files(con, {photo["filename"]}, upload_dir=upload_dir)
+        return photo
 
 
 # -----------------------------------------------------------------------------

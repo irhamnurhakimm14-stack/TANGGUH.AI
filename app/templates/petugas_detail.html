@@ -197,12 +197,7 @@
   </div>
 
   <div>
-    {% if r.foto %}
-    <div class="card">
-      <h3 style="margin-top:0">Foto Kerusakan</h3>
-      <img class="thumb" src="/foto/{{ r.foto }}" alt="Foto kerusakan bangunan" style="max-height:280px;object-fit:cover;width:100%">
-    </div>
-    {% endif %}
+    {% include "_photo_gallery.html" %}
 
     <div class="card ai">
       <small style="color:var(--mute);font-weight:700">REKOMENDASI AI (CLIP Vision Transformer)</small>
@@ -213,6 +208,9 @@
       {% if r.ai_confidence and r.ai_confidence < 0.60 %}
       <div style="margin-top:6px"><span class="chip amber">Perlu Pemeriksaan Khusus (Keyakinan &lt; 60%)</span></div>
       {% endif %}
+      {% for iss in r.issues if iss.code == 'FOTO_TIDAK_KONSISTEN' %}
+      <div style="margin-top:6px"><span class="chip amber">Hasil AI antar foto tidak konsisten &mdash; periksa manual</span></div>
+      {% endfor %}
       {% else %}
       <p style="margin:6px 0;color:var(--mute)">Model AI belum dipasang atau foto tidak mencukupi.</p>
       {% endif %}

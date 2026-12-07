@@ -1,0 +1,71 @@
+{% set photo_list = photos if photos is defined and photos else (r.photos if r.photos is defined and r.photos else ([{'filename': r.foto, 'urutan': 1, 'ai_label': r.kerusakan_ai, 'ai_confidence': r.ai_confidence}] if r.foto else [])) %}
+{% if photo_list %}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+    <h3 style="margin:0">Galeri Foto Kerusakan Bangunan</h3>
+    <span class="chip blue">{{ photo_list|length }} foto</span>
+  </div>
+
+  <div style="display:grid;grid-template-columns:{% if photo_list|length == 1 %}1fr{% else %}repeat(auto-fill,minmax(145px,1fr)){% endif %};gap:10px">
+    {% for p in photo_list %}
+    {% set ai_lbl = p.ai_label|kat if p.ai_label else 'Belum diklasifikasi' %}
+    {% set ai_pct = ((p.ai_confidence * 100)|round ~ '%') if p.ai_confidence is not none else '-' %}
+    <div style="border:1px solid var(--line);border-radius:8px;padding:6px;background:#f8fbfa">
+      <a href="/foto/{{ p.filename }}"
+         onclick="event.preventDefault();openPhotoModal('/foto/{{ p.filename }}','Foto #{{ p.urutan }}{% if p.urutan == 1 %} (Utama){% endif %}','{{ ai_lbl }}','{{ ai_pct }}')"
+         style="display:block;cursor:zoom-in">
+        <img class="thumb"
+             src="/foto/{{ p.filename }}"
+             alt="Foto kerusakan {{ p.urutan }}"
+             style="width:100%;height:{% if photo_list|length == 1 %}260px{% else %}130px{% endif %};object-fit:cover;border-radius:6px">
+      </a>
+      <div style="margin-top:6px;font-size:11px;line-height:1.4">
+        <div style="font-weight:700;color:var(--ink)">
+          Foto #{{ p.urutan }}{% if p.urutan == 1 %} <span style="color:var(--teal)">(Utama)</span>{% endif %}
+        </div>
+        {% if p.ai_label %}
+        <div style="color:var(--mute)">
+          AI: <b>{{ ai_lbl }}</b> ({{ ai_pct }})
+        </div>
+        {% else %}
+        <div style="color:var(--mute)">AI: -</div>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <small style="display:block;margin-top:6px;color:var(--mute);font-size:11px">Klik foto untuk memperbesar.</small>
+</div>
+
+<div id="photoLightbox" onclick="if(event.target===this)closePhotoModal()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:9999;align-items:center;justify-content:center;padding:20px">
+  <div style="background:#fff;border-radius:12px;max-width:860px;width:100%;max-height:90vh;overflow:auto;padding:16px;position:relative">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px">
+      <div>
+        <b id="lbTitle">Foto</b>
+        <span id="lbMeta" style="font-size:12px;color:var(--mute);margin-left:8px"></span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <a id="lbRawLink" href="#" target="_blank" class="btn sec" style="padding:5px 10px;font-size:12px">Buka Tab Baru</a>
+        <button type="button" class="btn-sm danger" onclick="closePhotoModal()">Tutup</button>
+      </div>
+    </div>
+    <img id="lbImg" src="" alt="Perbesaran foto" style="width:100%;max-height:72vh;object-fit:contain;border-radius:8px;background:#f8fafc">
+  </div>
+</div>
+
+<script>
+function openPhotoModal(src, title, aiLabel, aiPct) {
+  var m = document.getElementById('photoLightbox');
+  if (!m) return;
+  document.getElementById('lbImg').src = src;
+  document.getElementById('lbTitle').textContent = title;
+  document.getElementById('lbMeta').textContent = 'AI: ' + aiLabel + (aiPct && aiPct !== '-' ? ' (' + aiPct + ')' : '');
+  document.getElementById('lbRawLink').href = src;
+  m.style.display = 'flex';
+}
+function closePhotoModal() {
+  var m = document.getElementById('photoLightbox');
+  if (m) m.style.display = 'none';
+}
+</script>
+{% endif %}

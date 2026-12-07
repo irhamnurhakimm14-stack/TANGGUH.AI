@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS reports (
   rt_rw TEXT,
   nagari TEXT, jorong TEXT,                 -- kolom kompatibilitas lama
   koordinat TEXT, deskripsi TEXT, foto TEXT,
-  kerusakan_ai TEXT, ai_confidence REAL,
+  kerusakan_ai TEXT, ai_confidence REAL, ai_model TEXT, ai_note TEXT,
   kerusakan_final TEXT, penanganan TEXT,
   rules_status TEXT, issues_json TEXT DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'menunggu',   -- draft | menunggu | terverifikasi | ditolak | perlu_revisi | duplikat
@@ -87,6 +87,8 @@ def init_db():
         # Migrasi kolom tambahan pada tabel reports jika database sudah ada sebelumnya
         cols = [c[1] for c in con.execute("PRAGMA table_info(reports)").fetchall()]
         extra_cols = [
+            ("ai_model", "TEXT"),
+            ("ai_note", "TEXT"),
             ("catatan_petugas", "TEXT"),
             ("petugas_nama", "TEXT"),
             ("status_pemeriksaan", "TEXT DEFAULT 'menunggu_pemeriksaan'"),
@@ -204,14 +206,14 @@ def insert_report(rec: dict, issues: list[dict], rules_status: str) -> str:
         con.execute(
             """INSERT INTO reports (id, created_at, nama, nik, no_kk, provinsi, kabupaten, kecamatan,
                desa, dusun, rt_rw, nagari, jorong, koordinat, deskripsi, foto, kerusakan_ai, ai_confidence,
-               kerusakan_final, penanganan, rules_status, issues_json, status, status_pemeriksaan,
+               ai_model, ai_note, kerusakan_final, penanganan, rules_status, issues_json, status, status_pemeriksaan,
                catatan_petugas, petugas_nama, duplikat_dari, is_archived)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (rid, rec.get("created_at") or datetime.now().isoformat(timespec="seconds"),
              rec.get("nama"), rec.get("nik"), rec.get("no_kk"), provinsi, kabupaten, rec.get("kecamatan"),
              desa, dusun, rt_rw, nagari, jorong, rec.get("koordinat"), rec.get("deskripsi"), rec.get("foto"),
-             rec.get("kerusakan_ai"), rec.get("ai_confidence"), rec.get("kerusakan_final"),
-             rec.get("penanganan"), rules_status, json.dumps(issues, ensure_ascii=False),
+             rec.get("kerusakan_ai"), rec.get("ai_confidence"), rec.get("ai_model"), rec.get("ai_note"),
+             rec.get("kerusakan_final"), rec.get("penanganan"), rules_status, json.dumps(issues, ensure_ascii=False),
              rec.get("status", "menunggu"),
              rec.get("status_pemeriksaan", "menunggu_pemeriksaan"),
              rec.get("catatan_petugas", ""),
@@ -361,12 +363,13 @@ def update_report(rid: str, rec: dict, issues: list[dict], rules_status: str, st
         con.execute(
             """UPDATE reports SET created_at=?, nama=?, nik=?, no_kk=?, provinsi=?, kabupaten=?,
                kecamatan=?, desa=?, dusun=?, rt_rw=?, nagari=?, jorong=?,
-               koordinat=?, deskripsi=?, foto=?, kerusakan_ai=?, ai_confidence=?, rules_status=?,
-               issues_json=?, status=? WHERE id=?""",
+               koordinat=?, deskripsi=?, foto=?, kerusakan_ai=?, ai_confidence=?, ai_model=?, ai_note=?,
+               rules_status=?, issues_json=?, status=? WHERE id=?""",
             (datetime.now().isoformat(timespec="seconds"), rec.get("nama"), rec.get("nik"), rec.get("no_kk"),
              provinsi, kabupaten, rec.get("kecamatan"), desa, dusun, rt_rw, nagari, jorong,
              rec.get("koordinat"), rec.get("deskripsi"), rec.get("foto"), rec.get("kerusakan_ai"),
-             rec.get("ai_confidence"), rules_status, json.dumps(issues, ensure_ascii=False), status, rid))
+             rec.get("ai_confidence"), rec.get("ai_model"), rec.get("ai_note"),
+             rules_status, json.dumps(issues, ensure_ascii=False), status, rid))
 
 
 def update_issues(rid: str, issues: list[dict], rules_status: str, catatan: str | None = None):
@@ -400,6 +403,8 @@ def delete_report_admin(rid: str) -> bool:
 def _row(r) -> dict:
     d = dict(r)
     d["issues"] = json.loads(d.pop("issues_json") or "[]")
+    d["ai_model"] = d.get("ai_model") or ""
+    d["ai_note"] = d.get("ai_note") or ""
     d["status_pemeriksaan"] = d.get("status_pemeriksaan") or "menunggu_pemeriksaan"
     d["catatan_petugas"] = d.get("catatan_petugas") or ""
     d["petugas_nama"] = d.get("petugas_nama") or ""

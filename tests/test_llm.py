@@ -34,3 +34,26 @@ def test_llm_error_fallback():
     def boom(p):
         raise TimeoutError()
     assert llm.summarize(llm.build_facts(REPORTS), caller=boom)["source"] == "template"
+
+
+def test_visual_json_rejects_duplicate_keys():
+    import pytest
+    with pytest.raises(ValueError):
+        llm._parse_model_json('{"damage_severity":"mild","damage_severity":"severe"}')
+
+
+def test_visual_json_rejects_non_finite_confidence():
+    import pytest
+    payload = {
+        "damage_severity": "mild",
+        "relevant_structure_visible": True,
+        "confidence": float("nan"),
+    }
+    with pytest.raises(ValueError):
+        llm.normalise_medic_severity(payload)
+
+
+def test_visual_json_requires_exact_json_object():
+    import pytest
+    with pytest.raises(Exception):
+        llm._parse_model_json('Hasil analisis: {"damage_severity":"mild"}')

@@ -182,7 +182,8 @@ def create_app():
     @app.get('/health')
     def health():
         token = request.headers.get('x-vercel-oidc-token') if config.IS_VERCEL else None
-        status = {'status':'ok','demo':config.DEMO_MODE,'database':'postgresql' if config.CLOUD_DB else 'sqlite','visual_ai':'manual' if config.IS_VERCEL else 'local','gemini_configured':bool(config.GEMINI_API_KEY) or bool(os.getenv('TANGGUH_GATEWAY')=='1' and (token or os.getenv('VERCEL_OIDC_TOKEN')))}
+        vision_configured = bool(config.GEMINI_API_KEY) or bool(os.getenv('TANGGUH_GATEWAY') == '1' and (token or os.getenv('VERCEL_OIDC_TOKEN')))
+        status = {'status':'ok','demo':config.DEMO_MODE,'database':'postgresql' if config.CLOUD_DB else 'sqlite','visual_ai':'gemini_vision' if config.IS_VERCEL and vision_configured else ('local_model' if not config.IS_VERCEL else 'manual'),'gemini_configured':vision_configured}
         # Smoke check only in protected synthetic preview; cached per instance.
         if config.DEMO_MODE and session.get('role')=='admin' and request.args.get('check')=='llm':
             if gateway_probe['result'] is None or time.monotonic()-gateway_probe['at']>300:
@@ -471,6 +472,16 @@ def create_app():
                 file.save(config.UPLOAD_DIR / secure_filename(foto_name))
         return foto_name, None
 
+    def _load_photo_bytes(foto_name):
+        """Membaca foto dari Neon atau disk lokal untuk inferensi visual."""
+        if not foto_name:
+            return None
+        safe_name = secure_filename(foto_name)
+        if config.CLOUD_DB:
+            return cloud_db.load_photo(safe_name)
+        path = config.UPLOAD_DIR / safe_name
+        return path.read_bytes() if path.is_file() else None
+
     @app.route("/laporan/baru", methods=["GET", "POST"])
     def new_report():
         did = request.values.get("draft") or request.form.get("draft_id")
@@ -540,12 +551,37 @@ def create_app():
             "foto": "Foto kerusakan"
         }
         issues = rules.validate_record(rec, existing=db.list_reports(), required=required)
-        ai = predict.predict_image(config.UPLOAD_DIR / foto_name) if foto_name and not config.IS_VERCEL and not config.CLOUD_DB else None
-        if ai and ai["status"] == "tidak_yakin":
-            issues.append(rules.issue("AI_TIDAK_YAKIN", "warning", "foto",
-                                      "AI tidak yakin dengan klasifikasi foto ini; periksa manual."))
-        rec["kerusakan_ai"] = ai["label"] if ai else None
-        rec["ai_confidence"] = ai["confidence"] if ai else None
+        ai = None
+        if foto_name:
+            try:
+                if config.IS_VERCEL or config.CLOUD_DB:
+                    # Cloud inference reads the exact image persisted in Neon; no identity fields are sent.
+                    photo_bytes = _load_photo_bytes(foto_name)
+                    ai = llm.analyze_damage_image(
+                        photo_bytes,
+                        oidc_token=request.headers.get("x-vercel-oidc-token") if config.IS_VERCEL else None,
+                    )
+                else:
+                    ai = predict.predict_image(config.UPLOAD_DIR / foto_name)
+                    if ai.get("status") == "model_tidak_tersedia" and config.GEMINI_API_KEY:
+                        photo_bytes = _load_photo_bytes(foto_name)
+                        ai = llm.analyze_damage_image(photo_bytes)
+            except Exception as exc:
+                ai = {
+                    "status": "error", "label": None, "confidence": None,
+                    "model_name": "Analisis visual AI",
+                    "note": f"Analisis foto tidak berhasil ({type(exc).__name__}); foto tetap diperiksa manual.",
+                }
+
+        if ai and ai.get("status") != "ok":
+            issues.append(rules.issue(
+                "AI_TIDAK_YAKIN", "warning", "foto",
+                ai.get("note") or "AI belum dapat memberi rekomendasi yang cukup meyakinkan; periksa manual."
+            ))
+        rec["kerusakan_ai"] = ai.get("label") if ai else None
+        rec["ai_confidence"] = ai.get("confidence") if ai else None
+        rec["ai_model"] = ai.get("model_name") if ai else None
+        rec["ai_note"] = ai.get("note") if ai else None
         rstatus = rules.status_from_issues(issues)
         if draft:
             db.update_report(draft["id"], rec, issues, rstatus, "menunggu")

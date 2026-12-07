@@ -84,8 +84,9 @@ def summarize(facts,caller=None,oidc_token=None):
         order=_parse_plan(raw,n)
     except requests.HTTPError as e:
         status=e.response.status_code if e.response is not None else "unknown"
-        # Report status only; never expose upstream response, auth header, token or prompt.
-        return fail(f"Gemini API HTTP {status}; ringkasan template digunakan.")
+        # Never expose upstream response bodies, authorization headers, tokens, or prompts.
+        note = _safe_ai_http_error_note(e.response, service="Vercel AI Gateway" if not config.GEMINI_API_KEY else "Gemini API")
+        return fail(note + " Ringkasan berbasis template tetap digunakan.")
     except Exception as e: return fail(f"Rencana Gemini gagal atau tidak valid ({type(e).__name__}); ringkasan template digunakan.")
     return {"text":template_summary(facts,order),"source":"gemini","note":"Gemini menyusun urutan wilayah; fakta dirender dari database. Wajib tinjauan petugas."}
 
@@ -102,6 +103,42 @@ MEDIC_TO_TANGGUH = {
     "severe": "berat",
 }
 MEDIC_MODEL_LABEL = "Gemini Vision · referensi severity MEDIC"
+
+
+def _safe_ai_http_error_note(response, service="layanan AI"):
+    """Petakan error HTTP menjadi pesan aman tanpa menampilkan body/header rahasia."""
+    status = getattr(response, "status_code", None)
+    payload = {}
+    try:
+        value = response.json()
+        if isinstance(value, dict):
+            payload = value.get("error", value)
+            if not isinstance(payload, dict):
+                payload = {"message": str(payload)}
+    except Exception:
+        payload = {}
+
+    code = " ".join(str(payload.get(k, "")) for k in ("code", "type", "status", "message")).lower()
+    if ("customer_verification_required" in code
+            or "add a credit card" in code
+            or "valid payment method" in code):
+        return (
+            "Vercel AI Gateway memerlukan verifikasi pembayaran sebelum kredit AI gratis dapat digunakan. "
+            "Admin tim perlu menambahkan metode pembayaran di Vercel → AI Gateway. "
+            "Setelah itu, coba analisis foto kembali."
+        )
+    if status == 403:
+        return (
+            f"Akses {service} ditolak (HTTP 403). Periksa aktivasi AI Gateway, izin project, "
+            "dan verifikasi billing/metode pembayaran tim Vercel. Foto tetap dapat diperiksa manual."
+        )
+    if status == 401:
+        return (
+            f"Autentikasi {service} gagal (HTTP 401). Periksa token OIDC atau API key pada konfigurasi server. "
+            "Foto tetap dapat diperiksa manual."
+        )
+    return f"{service.capitalize()} gagal diproses (HTTP {status or 'unknown'}). Foto tetap dapat diperiksa manual."
+
 
 
 def normalise_medic_severity(payload):
@@ -306,7 +343,7 @@ def analyze_damage_image(image_bytes, oidc_token=None, mime_type="image/jpeg"):
         return {
             "status": "error", "label": None, "confidence": None, "probs": {},
             "classes": [], "model_name": MEDIC_MODEL_LABEL,
-            "note": f"Analisis visual gagal diproses oleh layanan AI (HTTP {status}). Foto tetap dapat diperiksa manual.",
+            "note": _safe_ai_http_error_note(exc.response, service="Vercel AI Gateway" if not config.GEMINI_API_KEY else "Gemini Vision"),
         }
     except Exception as exc:
         return {

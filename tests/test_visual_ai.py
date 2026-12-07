@@ -30,13 +30,25 @@ def test_medic_mild_maps_to_sedang():
 
 def test_low_confidence_keeps_recommendation_but_requires_manual_review():
     result = normalise_medic_severity({
-        "damage_severity": "little_or_none",
+        "damage_severity": "mild",
         "relevant_structure_visible": True,
         "confidence": 0.42,
     })
-    assert result["label"] == "ringan"
+    assert result["label"] == "sedang"
     assert result["status"] == "tidak_yakin"
     assert "wajib diperiksa manual" in result["note"]
+
+
+def test_little_or_none_is_not_mislabelled_as_rusak_ringan():
+    result = normalise_medic_severity({
+        "damage_severity": "little_or_none",
+        "relevant_structure_visible": True,
+        "confidence": 0.93,
+        "visual_evidence": ["Tidak tampak kerusakan jelas"],
+    })
+    assert result["label"] is None
+    assert result["status"] == "tidak_yakin"
+    assert "tidak otomatis disamakan" in result["note"].lower()
 
 
 def test_irrelevant_photo_does_not_force_a_damage_class():

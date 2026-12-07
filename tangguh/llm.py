@@ -97,7 +97,6 @@ import base64
 
 
 MEDIC_TO_TANGGUH = {
-    "little_or_none": "ringan",
     "mild": "sedang",
     "severe": "berat",
 }
@@ -128,9 +127,15 @@ def normalise_medic_severity(payload):
         evidence = []
     evidence = [str(x).strip()[:160] for x in evidence if str(x).strip()][:3]
 
-    if not relevant or severity in {"uncertain", "not_applicable"}:
-        note = str(payload.get("note") or
-                   "Foto belum memperlihatkan kerusakan bangunan/infrastruktur secara cukup jelas; perlu pemeriksaan manual.").strip()
+    if not relevant or severity in {"little_or_none", "uncertain", "not_applicable"}:
+        if severity == "little_or_none":
+            note = str(payload.get("note") or
+                       "MEDIC menunjukkan sedikit atau tidak ada kerusakan. Kelas ini tidak otomatis disamakan dengan Rusak Ringan; perlu verifikasi manual.").strip()
+            if "tidak otomatis disamakan" not in note.lower():
+                note += " Label MEDIC little_or_none tidak otomatis disamakan dengan Rusak Ringan; perlu verifikasi manual."
+        else:
+            note = str(payload.get("note") or
+                       "Foto belum memperlihatkan kerusakan bangunan/infrastruktur secara cukup jelas; perlu pemeriksaan manual.").strip()
         if evidence:
             note += " Bukti visual: " + "; ".join(evidence)
         return {
@@ -145,14 +150,12 @@ def normalise_medic_severity(payload):
 
     label = MEDIC_TO_TANGGUH[severity]
     severity_text = {
-        "little_or_none": "MEDIC: sedikit atau tidak ada kerusakan",
         "mild": "MEDIC: kerusakan ringan",
         "severe": "MEDIC: kerusakan berat",
     }[severity]
     mapping_note = {
-        "little_or_none": "dipetakan ke rekomendasi terendah (Rusak Ringan)",
-        "mild": "dipetakan ke rekomendasi Rusak Sedang",
-        "severe": "dipetakan ke rekomendasi Rusak Berat",
+        "mild": "dipetakan secara perkiraan ke rekomendasi Rusak Sedang",
+        "severe": "dipetakan secara perkiraan ke rekomendasi Rusak Berat",
     }[severity]
     note = f"{severity_text}; {mapping_note}. Pemetaan MEDIC tidak identik dengan standar penilaian resmi Indonesia."
     if evidence:

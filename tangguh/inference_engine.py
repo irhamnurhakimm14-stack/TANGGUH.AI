@@ -1,4 +1,4 @@
-"""Generic forward-chaining inference engine for TANGGUH.AI rule-based expert system.
+"""Generic production-rule inference engine for TANGGUH.AI rule-based expert system.
 
 Engine menerima fakta dan deklarasi aturan dari knowledge_base, mengevaluasi
 kondisi IF secara deterministik, lalu menghasilkan kesimpulan THEN beserta
@@ -49,7 +49,7 @@ def _condition_matches(condition: dict, facts: dict) -> bool:
 
 
 def infer(facts: dict, rules: Iterable[dict]) -> list[dict]:
-    """Jalankan aturan secara forward chaining dan kembalikan kesimpulan.
+    """Jalankan aturan secara production-rule inference dan kembalikan kesimpulan.
 
     Aturan diurutkan menurut prioritas numerik terkecil. exclusive_group
     memastikan hanya satu aturan terpilih untuk satu kelompok fakta, misalnya

@@ -250,10 +250,24 @@ def init_db():
             ("kebutuhan_belum_terpenuhi", "TEXT"),
             ("skor_urgensi", "INTEGER DEFAULT 0"),
             ("faktor_urgensi_json", "TEXT"),
+            ("created_by_user_id", "INTEGER"),
+            ("org_id", "INTEGER"),
+            ("sumber_lembaga", "TEXT DEFAULT ''"),
+            ("asal_peran", "TEXT DEFAULT ''"),
         ]
         for col_name, col_type in extra_cols:
             if col_name not in cols:
                 con.execute(f"ALTER TABLE reports ADD COLUMN {col_name} {col_type}")
+
+        # Migrasi kolom tambahan pada tabel users (untuk profil & status aktif organisasi)
+        user_cols = [c[1] for c in con.execute("PRAGMA table_info(users)").fetchall()]
+        for col_name, col_type in [
+            ("is_active", "INTEGER DEFAULT 1"),
+            ("org_type", "TEXT DEFAULT ''"),
+            ("org_contact", "TEXT DEFAULT ''"),
+        ]:
+            if col_name not in user_cols:
+                con.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_type}")
 
         # Tabel riwayat & verifikasi bantuan
         con.execute("""
@@ -270,6 +284,36 @@ def init_db():
             waktu_verifikasi TEXT,
             created_at TEXT,
             FOREIGN KEY(report_id) REFERENCES reports(id)
+        )
+        """)
+
+        aid_cols = [c[1] for c in con.execute("PRAGMA table_info(aid_records)").fetchall()]
+        for col_name, col_type in [
+            ("org_id", "INTEGER"),
+            ("nama_lembaga", "TEXT DEFAULT ''"),
+            ("asal_peran", "TEXT DEFAULT ''"),
+            ("plan_id", "INTEGER"),
+        ]:
+            if col_name not in aid_cols:
+                con.execute(f"ALTER TABLE aid_records ADD COLUMN {col_name} {col_type}")
+
+        # Tabel rencana / komitmen bantuan organisasi
+        con.execute("""
+        CREATE TABLE IF NOT EXISTS aid_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            wilayah_level TEXT NOT NULL DEFAULT 'nagari',
+            wilayah_nama TEXT NOT NULL,
+            kecamatan TEXT DEFAULT '',
+            jenis TEXT NOT NULL,
+            perkiraan_jumlah TEXT DEFAULT '',
+            satuan TEXT DEFAULT '',
+            tanggal_rencana TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'direncanakan',
+            catatan TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(org_id) REFERENCES users(id)
         )
         """)
 
@@ -354,14 +398,85 @@ def seed_users():
 
 
 def authenticate_user(username: str, password: str) -> dict | None:
-    """Verifikasi username & password hash. Jangan return jika password salah."""
+    """Verifikasi username & password hash. Akun nonaktif tidak boleh login."""
     with connect() as con:
         r = con.execute("SELECT * FROM users WHERE username=?", (username.strip(),)).fetchone()
         if r and check_password_hash(r["password_hash"], password):
             u = dict(r)
+            if u.get("is_active") is not None and int(u["is_active"]) == 0:
+                return None
             u.pop("password_hash", None)
             return u
     return None
+
+
+def get_user_by_id(user_id: int) -> dict | None:
+    with connect() as con:
+        r = con.execute(
+            "SELECT id, username, role, nama_lengkap, org_type, org_contact, is_active, created_at "
+            "FROM users WHERE id=?",
+            (int(user_id),),
+        ).fetchone()
+        return dict(r) if r else None
+
+
+def list_organizations() -> list[dict]:
+    """Daftar seluruh akun organisasi (untuk admin)."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id, username, role, nama_lengkap, org_type, org_contact, is_active, created_at "
+            "FROM users WHERE role='organisasi' ORDER BY id DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_organization_user(
+    username: str,
+    password: str,
+    nama_lembaga: str,
+    org_type: str = "lembaga_ngo",
+    org_contact: str = "",
+) -> int | None:
+    """Membuat akun organisasi baru (hanya dipanggil oleh admin)."""
+    uname = username.strip().lower()
+    if not uname or not password or not nama_lembaga.strip():
+        return None
+    with connect() as con:
+        existing = con.execute("SELECT 1 FROM users WHERE username=?", (uname,)).fetchone()
+        if existing:
+            return None
+        cur = con.cursor()
+        cur.execute(
+            """INSERT INTO users
+               (username, password_hash, role, nama_lengkap, org_type, org_contact, is_active, created_at)
+               VALUES (?, ?, 'organisasi', ?, ?, ?, 1, ?)""",
+            (
+                uname,
+                generate_password_hash(password),
+                nama_lembaga.strip(),
+                (org_type or "lembaga_ngo").strip(),
+                (org_contact or "").strip(),
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        return cur.lastrowid
+
+
+def set_user_active(user_id: int, is_active: bool) -> bool:
+    """Mengaktifkan atau menonaktifkan akun (termasuk organisasi)."""
+    with connect() as con:
+        con.execute("UPDATE users SET is_active=? WHERE id=?", (1 if is_active else 0, int(user_id)))
+        return True
+
+
+def reset_user_password(user_id: int, new_password: str) -> bool:
+    """Reset kata sandi akun berdasarkan ID (hanya admin)."""
+    with connect() as con:
+        con.execute(
+            "UPDATE users SET password_hash=? WHERE id=?",
+            (generate_password_hash(new_password), int(user_id)),
+        )
+        return True
 
 
 def get_user_by_username(username: str) -> dict | None:
@@ -442,8 +557,9 @@ def insert_report(rec: dict, issues: list[dict], rules_status: str) -> str:
                kerusakan_final, penanganan, rules_status, issues_json, status, status_pemeriksaan,
                catatan_petugas, petugas_nama, duplikat_dari, is_archived,
                kebutuhan_mendesak, kelompok_rentan, deskripsi_kebutuhan, status_bantuan,
-               kebutuhan_belum_terpenuhi, skor_urgensi, faktor_urgensi_json)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               kebutuhan_belum_terpenuhi, skor_urgensi, faktor_urgensi_json,
+               created_by_user_id, org_id, sumber_lembaga, asal_peran)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (rid, rec.get("created_at") or datetime.now().isoformat(timespec="seconds"),
              rec.get("nama"), rec.get("nik"), rec.get("no_kk"), provinsi, kabupaten, rec.get("kecamatan"),
              desa, dusun, rt_rw, nagari, jorong, rec.get("koordinat"), rec.get("deskripsi"), rec.get("foto"),
@@ -460,7 +576,11 @@ def insert_report(rec: dict, issues: list[dict], rules_status: str) -> str:
              rec.get("status_bantuan", "belum"),
              kebutuhan_belum_terpenuhi or "[]",
              int(rec.get("skor_urgensi") or 0),
-             faktor_urgensi_json or "[]"),
+             faktor_urgensi_json or "[]",
+             rec.get("created_by_user_id"),
+             rec.get("org_id"),
+             rec.get("sumber_lembaga", ""),
+             rec.get("asal_peran", "")),
         )
         return rid
 
@@ -501,8 +621,13 @@ def get_report(rid: str):
     return _attach_photos(_row(r), photos)
 
 
-def list_reports(status: str | None = None, limit: int | None = None) -> list[dict]:
-    """Mengambil daftar laporan dengan filter status atau arsip."""
+def list_reports(
+    status: str | None = None,
+    limit: int | None = None,
+    created_by_user_id: int | None = None,
+    org_id: int | None = None,
+) -> list[dict]:
+    """Mengambil daftar laporan dengan filter status, arsip, atau pemilik (organisasi)."""
     with connect() as con:
         raw_rows = con.execute("SELECT * FROM reports ORDER BY created_at DESC, id DESC").fetchall()
         raw_photos = con.execute("SELECT * FROM report_photos ORDER BY urutan ASC, id ASC").fetchall()
@@ -513,6 +638,13 @@ def list_reports(status: str | None = None, limit: int | None = None) -> list[di
         photos_by_rep.setdefault(pd["report_id"], []).append(pd)
 
     all_reports = [_attach_photos(_row(r), photos_by_rep.get(r["id"], [])) for r in raw_rows]
+
+    if created_by_user_id is not None or org_id is not None:
+        all_reports = [
+            r for r in all_reports
+            if (created_by_user_id is not None and r.get("created_by_user_id") == created_by_user_id)
+            or (org_id is not None and r.get("org_id") == org_id)
+        ]
 
     if status == "draft":
         return [r for r in all_reports if r["status"] == "draft"]
@@ -840,8 +972,8 @@ def insert_aid_record(rec: dict) -> int:
         cur.execute(
             """INSERT INTO aid_records (report_id, jenis_bantuan, jumlah, sumber,
                tanggal_diterima, keterangan, status_verifikasi, diverifikasi_oleh,
-               waktu_verifikasi, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               waktu_verifikasi, created_at, org_id, nama_lembaga, asal_peran, plan_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 rec.get("report_id"),
                 rec.get("jenis_bantuan"),
@@ -853,6 +985,10 @@ def insert_aid_record(rec: dict) -> int:
                 rec.get("diverifikasi_oleh", ""),
                 rec.get("waktu_verifikasi", ""),
                 rec.get("created_at") or datetime.now().isoformat(timespec="seconds"),
+                rec.get("org_id"),
+                rec.get("nama_lembaga", ""),
+                rec.get("asal_peran", ""),
+                rec.get("plan_id"),
             ),
         )
         return cur.lastrowid
@@ -927,8 +1063,7 @@ def get_aid_summary() -> dict:
             menerima_sebagian += 1
 
         rep_aids = aids_by_rep.get(r["id"], [])
-        urgency = bantuan_rules.calculate_urgency_score(r, rep_aids)
-        if urgency.get("unmet_needs"):
+        if bantuan_rules.is_mendesak_belum_terpenuhi(r, rep_aids):
             kebutuhan_mendesak_belum_terpenuhi += 1
 
     # Deteksi pasangan tumpang tindih unik
@@ -962,6 +1097,22 @@ def get_aid_summary() -> dict:
     }
 
 
+def _parse_list_field(val) -> list:
+    if isinstance(val, (list, tuple)):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if not val:
+        return []
+    s = str(val).strip()
+    if s.startswith("["):
+        try:
+            parsed = json.loads(s)
+            if isinstance(parsed, list):
+                return [str(x).strip() for x in parsed if str(x).strip()]
+        except Exception:
+            pass
+    return [x.strip() for x in s.split(",") if x.strip()]
+
+
 def _row(r) -> dict:
     d = dict(r)
     d["issues"] = json.loads(d.pop("issues_json") or "[]")
@@ -971,6 +1122,16 @@ def _row(r) -> dict:
     d["admin_nama"] = d.get("admin_nama") or ""
     d["duplikat_dari"] = d.get("duplikat_dari") or ""
     d["is_archived"] = int(d.get("is_archived") or 0)
+
+    # Sumber asal data (petugas / organisasi)
+    d["sumber_lembaga"] = d.get("sumber_lembaga") or ""
+    d["asal_peran"] = d.get("asal_peran") or ("organisasi" if d.get("org_id") else ("petugas" if d["petugas_nama"] else ""))
+    if d.get("org_id") or d["asal_peran"] == "organisasi":
+        d["asal_data_label"] = f"Organisasi: {d['sumber_lembaga'] or d['petugas_nama'] or '-'}"
+    elif d["petugas_nama"]:
+        d["asal_data_label"] = f"Petugas: {d['petugas_nama']}"
+    else:
+        d["asal_data_label"] = "Petugas / Lapangan"
 
     # Pemetaan fallback alamat nasional vs lama
     desa = d.get("desa") or d.get("nagari") or ""
@@ -983,19 +1144,10 @@ def _row(r) -> dict:
     d["kabupaten"] = d.get("kabupaten") or ("Kabupaten Solok" if d.get("nagari") else "-")
     d["rt_rw"] = d.get("rt_rw") or ""
 
-    # Parsing kolom bantuan & urgensi
-    try:
-        d["kebutuhan_mendesak"] = json.loads(d.get("kebutuhan_mendesak") or "[]")
-    except Exception:
-        d["kebutuhan_mendesak"] = []
-    try:
-        d["kelompok_rentan"] = json.loads(d.get("kelompok_rentan") or "[]")
-    except Exception:
-        d["kelompok_rentan"] = []
-    try:
-        d["kebutuhan_belum_terpenuhi"] = json.loads(d.get("kebutuhan_belum_terpenuhi") or "[]")
-    except Exception:
-        d["kebutuhan_belum_terpenuhi"] = []
+    # Parsing kolom bantuan & urgensi (mendukung JSON array maupun string dipisah koma)
+    d["kebutuhan_mendesak"] = _parse_list_field(d.get("kebutuhan_mendesak"))
+    d["kelompok_rentan"] = _parse_list_field(d.get("kelompok_rentan"))
+    d["kebutuhan_belum_terpenuhi"] = _parse_list_field(d.get("kebutuhan_belum_terpenuhi"))
     try:
         d["faktor_urgensi"] = json.loads(d.get("faktor_urgensi_json") or "[]")
     except Exception:
@@ -1007,3 +1159,91 @@ def _row(r) -> dict:
     # Status efektif terpadu
     d["effective_status"] = get_effective_status(d)
     return d
+
+
+# -----------------------------------------------------------------------------
+# Manajemen Rencana / Komitmen Bantuan (aid_plans)
+# -----------------------------------------------------------------------------
+
+def insert_aid_plan(rec: dict) -> int:
+    """Menyimpan rencana/komitmen bantuan baru dari suatu organisasi."""
+    now = datetime.now().isoformat(timespec="seconds")
+    with connect() as con:
+        cur = con.cursor()
+        cur.execute(
+            """INSERT INTO aid_plans
+               (org_id, wilayah_level, wilayah_nama, kecamatan, jenis,
+                perkiraan_jumlah, satuan, tanggal_rencana, status, catatan,
+                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                int(rec["org_id"]),
+                rec.get("wilayah_level") or "nagari",
+                (rec.get("wilayah_nama") or "").strip(),
+                (rec.get("kecamatan") or "").strip(),
+                (rec.get("jenis") or "").strip(),
+                (rec.get("perkiraan_jumlah") or "").strip(),
+                (rec.get("satuan") or "").strip(),
+                (rec.get("tanggal_rencana") or "").strip(),
+                rec.get("status") or "direncanakan",
+                (rec.get("catatan") or "").strip(),
+                rec.get("created_at") or now,
+                rec.get("updated_at") or now,
+            ),
+        )
+        return cur.lastrowid
+
+
+def list_aid_plans(org_id: int | None = None, status: str | None = None) -> list[dict]:
+    """Mengambil daftar rencana bantuan beserta nama & tipe organisasi."""
+    query = """
+        SELECT p.*, u.nama_lengkap AS org_nama, u.org_type AS org_type,
+               u.org_contact AS org_contact, u.username AS org_username
+        FROM aid_plans p
+        LEFT JOIN users u ON p.org_id = u.id
+        WHERE 1=1
+    """
+    params = []
+    if org_id is not None:
+        query += " AND p.org_id=?"
+        params.append(int(org_id))
+    if status:
+        query += " AND p.status=?"
+        params.append(status)
+    query += " ORDER BY p.tanggal_rencana ASC, p.id DESC"
+    with connect() as con:
+        rows = con.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_aid_plan(plan_id: int) -> dict | None:
+    """Mengambil detail satu rencana bantuan."""
+    with connect() as con:
+        r = con.execute(
+            """SELECT p.*, u.nama_lengkap AS org_nama, u.org_type AS org_type,
+                      u.org_contact AS org_contact, u.username AS org_username
+               FROM aid_plans p
+               LEFT JOIN users u ON p.org_id = u.id
+               WHERE p.id=?""",
+            (int(plan_id),),
+        ).fetchone()
+        return dict(r) if r else None
+
+
+def update_aid_plan_status(plan_id: int, status: str, catatan: str | None = None) -> bool:
+    """Memperbarui status rencana ('direncanakan' | 'dilaksanakan' | 'selesai' | 'dibatalkan')."""
+    if status not in ("direncanakan", "dilaksanakan", "selesai", "dibatalkan"):
+        return False
+    now = datetime.now().isoformat(timespec="seconds")
+    with connect() as con:
+        if catatan is not None:
+            con.execute(
+                "UPDATE aid_plans SET status=?, catatan=?, updated_at=? WHERE id=?",
+                (status, catatan.strip(), now, int(plan_id)),
+            )
+        else:
+            con.execute(
+                "UPDATE aid_plans SET status=?, updated_at=? WHERE id=?",
+                (status, now, int(plan_id)),
+            )
+        return True

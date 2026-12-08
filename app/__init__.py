@@ -249,6 +249,18 @@ def create_app():
     def cek_label(v):
         return CEK_LABEL.get(v, v or "-")
 
+    @app.template_filter("sumber_lbl")
+    def sumber_lbl_filter(v):
+        return bantuan_rules.label_sumber(v)
+
+    @app.template_filter("jenis_lbl")
+    def jenis_lbl_filter(v):
+        return bantuan_rules.label_jenis(v)
+
+    @app.template_filter("rencana_stat")
+    def rencana_stat_filter(v):
+        return bantuan_rules.STATUS_RENCANA.get(v, v or "-")
+
     @app.template_filter("mask_nik")
     def mask_nik(v):
         """Sensor NIK untuk perlindungan data pribadi di tampilan publik dan tabel."""
@@ -282,13 +294,19 @@ def create_app():
     @app.context_processor
     def inject_globals():
         counts = db.counts()
+        role = session.get("role")
+        uid = session.get("user_id")
+        if role == "organisasi" and uid:
+            draft_cnt = len(db.list_reports("draft", created_by_user_id=uid, org_id=uid))
+        else:
+            draft_cnt = counts.get("draft", 0)
         return {
-            "draft_count": counts.get("draft", 0),
+            "draft_count": draft_cnt,
             "counts": counts,
             "current_user": session.get("username"),
-            "user_role": session.get("role"),
+            "user_role": role,
             "user_nama": session.get("nama") or session.get("username"),
-            "is_logged_in": bool(session.get("user_id")),
+            "is_logged_in": bool(uid),
             "demo_mode": config.DEMO_MODE,
             "show_demo_accounts": not config.CLOUD_DB,
         }
@@ -330,6 +348,8 @@ def create_app():
 
             if user["role"] == "admin":
                 return redirect(url_for("admin_dashboard"))
+            if user["role"] == "organisasi":
+                return redirect(url_for("bantuan_organisasi"))
             return redirect(url_for("petugas_dashboard"))
 
         return render_template("login.html")
@@ -365,6 +385,8 @@ def create_app():
 
             if session.get("role") == "admin":
                 return redirect(url_for("admin_dashboard"))
+            if session.get("role") == "organisasi":
+                return redirect(url_for("bantuan_organisasi"))
             return redirect(url_for("petugas_dashboard"))
 
         return render_template("ganti_password.html")
@@ -464,18 +486,26 @@ def create_app():
         summary = db.get_aid_summary()
         all_reports = db.list_reports()
         all_aids = db.list_aid_records()
+        all_plans = db.list_aid_plans()
         rep_map = {r["id"]: r for r in all_reports}
 
-        # Pasangkan aid records dengan metadata laporan & wilayah
+        # Pasangkan aid records dengan metadata laporan, wilayah, dan asal data (petugas / organisasi)
         enriched_aids = []
         for a in all_aids:
             rep = rep_map.get(a["report_id"], {})
+            asal_peran = a.get("asal_peran") or rep.get("asal_peran") or ""
+            nama_lemb = a.get("nama_lembaga") or rep.get("sumber_lembaga") or ""
+            if asal_peran == "organisasi" or a.get("org_id"):
+                asal_data = f"Organisasi: {nama_lemb or a.get('sumber') or '-'}"
+            else:
+                asal_data = f"Petugas: {rep.get('petugas_nama') or '-'}"
             enriched_aids.append({
                 **a,
                 "report_nama": rep.get("nama", "-"),
                 "report_nik": rep.get("nik", ""),
                 "wilayah": f"{rep.get('desa') or rep.get('nagari') or '-'}, {rep.get('kecamatan') or '-'}",
                 "petugas_nama": rep.get("petugas_nama") or "-",
+                "asal_data": asal_data,
             })
 
         if aid_filter in ("menunggu_verifikasi", "diterima", "ditolak"):
@@ -507,66 +537,15 @@ def create_app():
                                 "bukti": ov.get("bukti", {}),
                             })
 
-        # Agregasi data per wilayah (Desa / Nagari)
-        per_wilayah = {}
-        for r in all_reports:
-            desa = r.get("desa") or r.get("nagari") or "Wilayah Lain"
-            kec = r.get("kecamatan") or "-"
-            wkey = f"{desa} ({kec})"
-            if wkey not in per_wilayah:
-                per_wilayah[wkey] = {
-                    "desa": desa,
-                    "kecamatan": kec,
-                    "total_rumah": 0,
-                    "total_skor_urgensi": 0,
-                    "belum_ada_bantuan_terkonfirmasi": 0,
-                    "kebutuhan_counter": {},
-                }
-            pw = per_wilayah[wkey]
-            pw["total_rumah"] += 1
-            pw["total_skor_urgensi"] += int(r.get("skor_urgensi") or 0)
+        wilayah_list = bantuan_rules.aggregate_wilayah_stats(all_reports, all_aids, all_plans)
 
-            # Cek apakah laporan ini sudah memiliki bantuan yang berstatus Diterima
-            rep_aids = [a for a in all_aids if a["report_id"] == r["id"]]
-            has_confirmed = any(a.get("status_verifikasi") == "diterima" for a in rep_aids)
-            if not has_confirmed:
-                pw["belum_ada_bantuan_terkonfirmasi"] += 1
-
-            for need in r.get("kebutuhan_mendesak") or []:
-                pw["kebutuhan_counter"][need] = pw["kebutuhan_counter"].get(need, 0) + 1
-
-        wilayah_list = []
-        for wkey, pw in per_wilayah.items():
-            avg_score = round(pw["total_skor_urgensi"] / max(1, pw["total_rumah"]), 1)
-            top_needs = sorted(pw["kebutuhan_counter"].items(), key=lambda x: x[1], reverse=True)
-            top_needs_str = ", ".join(f"{k.replace('_', ' ').capitalize()} ({v})" for k, v in top_needs[:3]) or "Tidak ada data khusus"
-            
-            if avg_score >= 8:
-                kategori_urgensi = "Kritis"
-                badge_class = "red"
-            elif avg_score >= 6:
-                kategori_urgensi = "Tinggi"
-                badge_class = "amber"
-            elif avg_score >= 4:
-                kategori_urgensi = "Sedang"
-                badge_class = "amber"
-            else:
-                kategori_urgensi = "Rendah"
-                badge_class = "blue"
-
-            wilayah_list.append({
-                "wilayah": wkey,
-                "desa": pw["desa"],
-                "kecamatan": pw["kecamatan"],
-                "total_rumah": pw["total_rumah"],
-                "belum_ada_bantuan_terkonfirmasi": pw["belum_ada_bantuan_terkonfirmasi"],
-                "avg_skor": avg_score,
-                "kategori_urgensi": kategori_urgensi,
-                "badge_class": badge_class,
-                "top_needs": top_needs_str,
-            })
-
-        wilayah_list = sorted(wilayah_list, key=lambda x: (-x["avg_skor"], -x["belum_ada_bantuan_terkonfirmasi"]))
+        # Evaluasi potensi tumpang tindih pada setiap rencana organisasi
+        plan_overlaps = {}
+        for pl in all_plans:
+            if (pl.get("status") or "").lower() in ("direncanakan", "dilaksanakan"):
+                ovp = bantuan_rules.detect_plan_overlap(pl, all_plans, wilayah_stats=wilayah_list)
+                if ovp:
+                    plan_overlaps[pl["id"]] = ovp
 
         return render_template(
             "admin_pemantauan_bantuan.html",
@@ -575,7 +554,302 @@ def create_app():
             overlap_details=overlap_details,
             aid_records=filtered_aids,
             aid_filter=aid_filter,
+            all_plans=all_plans,
+            plan_overlaps=plan_overlaps,
         )
+
+    @app.post("/admin/rencana/<int:plan_id>/status")
+    @role_required("admin")
+    def admin_update_plan_status(plan_id: int):
+        new_status = (request.form.get("status") or "").strip().lower()
+        if new_status not in ("direncanakan", "dilaksanakan", "selesai", "dibatalkan"):
+            flash("Status rencana tidak valid.", "error")
+            return redirect(url_for("admin_pemantauan_bantuan")), 400
+        plan = db.get_aid_plan(plan_id)
+        if not plan:
+            abort(404)
+        db.update_aid_plan_status(plan_id, new_status)
+        flash(f"Status rencana #{plan_id} diperbarui menjadi: {bantuan_rules.STATUS_RENCANA.get(new_status, new_status)}.", "ok")
+        return redirect(url_for("admin_pemantauan_bantuan"))
+
+    @app.get("/admin/organisasi")
+    @role_required("admin")
+    def admin_organisasi():
+        orgs = db.list_organizations()
+        return render_template(
+            "admin_organisasi.html",
+            orgs=orgs,
+            org_types=bantuan_rules.ORG_TYPES,
+            sumber_labels=bantuan_rules.SUMBER,
+        )
+
+    @app.post("/admin/organisasi/buat")
+    @role_required("admin")
+    def admin_organisasi_buat():
+        username = (request.form.get("username") or "").strip().lower()
+        password = (request.form.get("password") or "").strip()
+        nama_lembaga = (request.form.get("nama_lembaga") or "").strip()
+        org_type = (request.form.get("org_type") or "lembaga_ngo").strip()
+        org_contact = (request.form.get("org_contact") or "").strip()
+
+        if not username or not nama_lembaga or len(password) < 6:
+            flash("Username, nama lembaga, dan kata sandi (min. 6 karakter) wajib diisi.", "error")
+            return redirect(url_for("admin_organisasi")), 400
+        if org_type not in bantuan_rules.ORG_TYPES:
+            org_type = "lembaga_ngo"
+
+        uid = db.create_organization_user(username, password, nama_lembaga, org_type, org_contact)
+        if not uid:
+            flash(f"Username '{username}' sudah digunakan atau tidak valid.", "error")
+            return redirect(url_for("admin_organisasi")), 400
+        flash(f"Akun organisasi '{nama_lembaga}' ({username}) berhasil dibuat.", "ok")
+        return redirect(url_for("admin_organisasi"))
+
+    @app.post("/admin/organisasi/<int:uid>/toggle")
+    @role_required("admin")
+    def admin_organisasi_toggle(uid: int):
+        u = db.get_user_by_id(uid)
+        if not u or u.get("role") != "organisasi":
+            abort(404)
+        currently_active = True if u.get("is_active") is None else bool(int(u["is_active"]))
+        db.set_user_active(uid, not currently_active)
+        ket = "dinonaktifkan" if currently_active else "diaktifkan kembali"
+        flash(f"Akun organisasi '{u['nama_lengkap']}' berhasil {ket}.", "ok")
+        return redirect(url_for("admin_organisasi"))
+
+    @app.post("/admin/organisasi/<int:uid>/reset-sandi")
+    @role_required("admin")
+    def admin_organisasi_reset_sandi(uid: int):
+        u = db.get_user_by_id(uid)
+        if not u or u.get("role") != "organisasi":
+            abort(404)
+        new_pwd = (request.form.get("new_password") or "").strip()
+        if len(new_pwd) < 6:
+            flash("Kata sandi baru minimal 6 karakter.", "error")
+            return redirect(url_for("admin_organisasi")), 400
+        db.reset_user_password(uid, new_pwd)
+        flash(f"Kata sandi untuk '{u['nama_lengkap']}' berhasil direset.", "ok")
+        return redirect(url_for("admin_organisasi"))
+
+    # ---------------------------------------------------------------- Portal Organisasi & Pemantauan Bantuan
+    @app.get("/bantuan")
+    @role_required("organisasi", "admin", "petugas")
+    def bantuan_organisasi():
+        tab = request.args.get("tab") or "wilayah"
+        f_jenis = (request.args.get("jenis") or "").strip().lower()
+        f_kec = (request.args.get("kecamatan") or "").strip().lower()
+        f_status = (request.args.get("status_wilayah") or "").strip().lower()
+
+        all_reports = db.list_reports()
+        all_aids = db.list_aid_records()
+        all_plans = db.list_aid_plans()
+        summary = db.get_aid_summary()
+
+        wilayah_all = bantuan_rules.aggregate_wilayah_stats(all_reports, all_aids, all_plans)
+        kecamatan_options = sorted({w["kecamatan"] for w in wilayah_all if w.get("kecamatan") and w["kecamatan"] != "-"})
+
+        wilayah_filtered = []
+        for w in wilayah_all:
+            if f_kec and (w.get("kecamatan") or "").lower() != f_kec:
+                continue
+            if f_status and w.get("status_wilayah") != f_status:
+                continue
+            if f_jenis:
+                need_keys = [bantuan_rules.map_aid_to_need(k) for k in w.get("need_keys", [])]
+                if bantuan_rules.map_aid_to_need(f_jenis) not in need_keys:
+                    continue
+            wilayah_filtered.append(w)
+
+        uid = session.get("user_id")
+        my_plans = [p for p in all_plans if p.get("org_id") == uid] if session.get("role") == "organisasi" else all_plans
+        wilayah_perlu_dibantu_count = sum(1 for w in wilayah_all if w.get("status_wilayah") == "perlu_dibantu")
+        my_active_plans_count = sum(1 for p in my_plans if p.get("status") in ("direncanakan", "dilaksanakan"))
+
+        return render_template(
+            "bantuan_organisasi.html",
+            tab=tab,
+            summary=summary,
+            wilayah_list=wilayah_filtered,
+            wilayah_perlu_dibantu_count=wilayah_perlu_dibantu_count,
+            my_active_plans_count=my_active_plans_count,
+            my_plans=my_plans,
+            kecamatan_options=kecamatan_options,
+            jenis_options=bantuan_rules.JENIS,
+            f_jenis=f_jenis,
+            f_kec=f_kec,
+            f_status=f_status,
+        )
+
+    @app.route("/bantuan/rencana", methods=["GET", "POST"])
+    @role_required("organisasi")
+    def bantuan_rencana():
+        all_reports = db.list_reports()
+        all_aids = db.list_aid_records()
+        all_plans = db.list_aid_plans()
+        wilayah_stats = bantuan_rules.aggregate_wilayah_stats(all_reports, all_aids, all_plans)
+
+        if request.method == "GET":
+            prefill = {
+                "wilayah_level": request.args.get("wilayah_level") or "nagari",
+                "wilayah_nama": request.args.get("wilayah_nama") or "",
+                "kecamatan": request.args.get("kecamatan") or "",
+                "jenis": request.args.get("jenis") or "makanan",
+                "perkiraan_jumlah": "",
+                "satuan": "",
+                "tanggal_rencana": "",
+                "catatan": "",
+            }
+            return render_template(
+                "bantuan_rencana_form.html",
+                f=prefill,
+                jenis_options=bantuan_rules.JENIS,
+                wilayah_stats=wilayah_stats,
+                overlap=None,
+            )
+
+        wilayah_level = (request.form.get("wilayah_level") or "nagari").strip()
+        wilayah_nama = (request.form.get("wilayah_nama") or "").strip()
+        kecamatan = (request.form.get("kecamatan") or "").strip()
+        jenis = (request.form.get("jenis") or "").strip()
+        perkiraan_jumlah = (request.form.get("perkiraan_jumlah") or "").strip()
+        satuan = (request.form.get("satuan") or "").strip()
+        tanggal_rencana = (request.form.get("tanggal_rencana") or "").strip()
+        catatan = (request.form.get("catatan") or "").strip()
+
+        if not wilayah_nama or not jenis or not tanggal_rencana:
+            flash("Wilayah, jenis bantuan, dan tanggal rencana wajib diisi.", "error")
+            return render_template(
+                "bantuan_rencana_form.html",
+                f=request.form,
+                jenis_options=bantuan_rules.JENIS,
+                wilayah_stats=wilayah_stats,
+                overlap=None,
+            ), 400
+
+        new_plan = {
+            "org_id": session.get("user_id"),
+            "wilayah_level": wilayah_level,
+            "wilayah_nama": wilayah_nama,
+            "kecamatan": kecamatan,
+            "jenis": jenis,
+            "perkiraan_jumlah": perkiraan_jumlah,
+            "satuan": satuan,
+            "tanggal_rencana": tanggal_rencana,
+            "status": "direncanakan",
+            "catatan": catatan,
+        }
+
+        overlap = bantuan_rules.detect_plan_overlap(new_plan, all_plans, wilayah_stats=wilayah_stats)
+        plan_id = db.insert_aid_plan(new_plan)
+
+        if overlap:
+            flash(overlap["pesan"], "warn")
+        else:
+            flash(f"Rencana bantuan #{plan_id} untuk {wilayah_nama} berhasil disimpan.", "ok")
+        return redirect(url_for("bantuan_organisasi", tab="rencana_saya"))
+
+    @app.post("/bantuan/rencana/<int:plan_id>/status")
+    @role_required("organisasi")
+    def bantuan_rencana_status(plan_id: int):
+        plan = db.get_aid_plan(plan_id)
+        if not plan:
+            abort(404)
+        if plan["org_id"] != session.get("user_id"):
+            abort(403)
+        new_status = (request.form.get("status") or "").strip().lower()
+        if new_status not in ("direncanakan", "dilaksanakan", "selesai", "dibatalkan"):
+            flash("Pilihan status rencana tidak valid.", "error")
+            return redirect(url_for("bantuan_organisasi", tab="rencana_saya")), 400
+        db.update_aid_plan_status(plan_id, new_status)
+        flash(f"Status rencana #{plan_id} diubah menjadi: {bantuan_rules.STATUS_RENCANA.get(new_status, new_status)}.", "ok")
+        return redirect(url_for("bantuan_organisasi", tab="rencana_saya"))
+
+    @app.route("/bantuan/rencana/<int:plan_id>/realisasi", methods=["GET", "POST"])
+    @role_required("organisasi")
+    def bantuan_rencana_realisasi(plan_id: int):
+        plan = db.get_aid_plan(plan_id)
+        if not plan:
+            abort(404)
+        if plan["org_id"] != session.get("user_id"):
+            abort(403)
+
+        # Cari laporan di wilayah terkait (HANYA tampilkan ID + wilayah + skor, TANPA NIK/nama/koordinat)
+        all_reports = db.list_reports()
+        w_norm = (plan.get("wilayah_nama") or "").strip().lower()
+        matching_reps = [
+            {
+                "id": r["id"],
+                "wilayah": f"{r.get('desa') or r.get('nagari') or '-'}, {r.get('kecamatan') or '-'}",
+                "skor_urgensi": r.get("skor_urgensi") or 0,
+            }
+            for r in all_reports
+            if (r.get("desa") or r.get("nagari") or "").strip().lower() == w_norm
+        ]
+        if not matching_reps:
+            matching_reps = [
+                {
+                    "id": r["id"],
+                    "wilayah": f"{r.get('desa') or r.get('nagari') or '-'}, {r.get('kecamatan') or '-'}",
+                    "skor_urgensi": r.get("skor_urgensi") or 0,
+                }
+                for r in all_reports[:10]
+            ]
+
+        if request.method == "GET":
+            return render_template(
+                "bantuan_realisasi_form.html",
+                plan=plan,
+                matching_reps=matching_reps,
+                jenis_options=bantuan_rules.JENIS,
+            )
+
+        target_rid = (request.form.get("report_id") or "").strip()
+        if not target_rid and matching_reps:
+            target_rid = matching_reps[0]["id"]
+        if not target_rid or not db.get_report(target_rid):
+            flash("Pilih laporan wilayah tujuan untuk menautkan catatan realisasi bantuan.", "error")
+            return render_template(
+                "bantuan_realisasi_form.html",
+                plan=plan,
+                matching_reps=matching_reps,
+                jenis_options=bantuan_rules.JENIS,
+            ), 400
+
+        jenis_bantuan = (request.form.get("jenis_bantuan") or plan.get("jenis") or "").strip()
+        jumlah = (request.form.get("jumlah") or f"{plan.get('perkiraan_jumlah') or ''} {plan.get('satuan') or ''}").strip()
+        tanggal_diterima = (request.form.get("tanggal_diterima") or plan.get("tanggal_rencana") or "").strip()
+        keterangan = (request.form.get("keterangan") or "").strip()
+
+        org_user = db.get_user_by_id(session["user_id"]) or {}
+        org_type = org_user.get("org_type") or "lembaga_ngo"
+        org_nama = session.get("nama") or session.get("username") or "Organisasi"
+        sumber_label = f"{bantuan_rules.label_sumber(org_type)}: {org_nama}"
+
+        db.insert_aid_record({
+            "report_id": target_rid,
+            "jenis_bantuan": jenis_bantuan,
+            "jumlah": jumlah,
+            "sumber": sumber_label,
+            "tanggal_diterima": tanggal_diterima,
+            "keterangan": keterangan,
+            "status_verifikasi": "menunggu_verifikasi",
+            "org_id": session.get("user_id"),
+            "nama_lembaga": org_nama,
+            "asal_peran": "organisasi",
+            "plan_id": plan_id,
+        })
+        if plan.get("status") == "direncanakan":
+            db.update_aid_plan_status(plan_id, "dilaksanakan")
+
+        flash(f"Realisasi bantuan untuk rencana #{plan_id} berhasil dilaporkan (Status: Menunggu Verifikasi Admin).", "ok")
+        return redirect(url_for("bantuan_organisasi", tab="rencana_saya"))
+
+    @app.get("/organisasi/laporan")
+    @role_required("organisasi")
+    def organisasi_laporan():
+        uid = session.get("user_id")
+        rows = db.list_reports(created_by_user_id=uid, org_id=uid)
+        return render_template("organisasi_laporan.html", rows=rows)
 
     @app.post("/admin/bantuan/<int:aid_id>/verifikasi")
     @role_required("admin")
@@ -596,12 +870,23 @@ def create_app():
         return redirect(url_for("admin_pemantauan_bantuan"))
 
     # ---------------------------------------------------------------- input + draft
+    def _is_org():
+        return session.get("role") == "organisasi"
+
+    def _org_owns_report(r: dict | None) -> bool:
+        if not r:
+            return False
+        uid = session.get("user_id")
+        return uid is not None and (r.get("created_by_user_id") == uid or r.get("org_id") == uid)
+
     @app.route("/laporan/baru", methods=["GET", "POST"])
     def new_report():
         did = request.values.get("draft") or request.form.get("draft_id")
         draft = db.get_report(did) if did else None
         if draft and draft["status"] != "draft":
             draft = None
+        if draft and _is_org() and not _org_owns_report(draft):
+            abort(403)
         existing_photos = db.list_report_photos(draft["id"]) if draft else []
         if draft and draft.get("foto") and not existing_photos:
             # Kompatibilitas bila ada draft lama dengan kolom foto tanpa baris report_photos
@@ -758,6 +1043,9 @@ def create_app():
                 "status_bantuan": status_bantuan,
             }, aid_records=aid_records_input)
 
+            uid = session.get("user_id")
+            is_org_user = _is_org()
+            org_nama = (session.get("nama") or session.get("username") or "") if is_org_user else ""
             rec = {
                 **f,
                 "foto": foto_name,
@@ -768,7 +1056,11 @@ def create_app():
                 "skor_urgensi": urgency_draft["skor"],
                 "faktor_urgensi_json": urgency_draft["faktor"],
                 "kebutuhan_belum_terpenuhi": urgency_draft["unmet_needs"],
-                "petugas_nama": session.get("nama") or session.get("username") or "",
+                "petugas_nama": f"Organisasi: {org_nama}" if is_org_user else (session.get("nama") or session.get("username") or ""),
+                "created_by_user_id": uid,
+                "org_id": uid if is_org_user else None,
+                "sumber_lembaga": org_nama,
+                "asal_peran": "organisasi" if is_org_user else (session.get("role") or "petugas"),
             }
             if draft:
                 db.update_report(draft["id"], rec, [], "belum_diperiksa", "draft")
@@ -797,6 +1089,9 @@ def create_app():
                     "tanggal_diterima": ar.get("tanggal_diterima", ""),
                     "keterangan": ar.get("keterangan", ""),
                     "status_verifikasi": "menunggu_verifikasi",
+                    "org_id": uid if is_org_user else None,
+                    "nama_lembaga": org_nama,
+                    "asal_peran": "organisasi" if is_org_user else (session.get("role") or "petugas"),
                 })
 
             flash(f"Draft {rid} tersimpan. Belum dikirim; lanjutkan kapan saja dari menu Draft.", "ok")
@@ -810,6 +1105,9 @@ def create_app():
             return render_template("input.html", f=ctx), 400
         foto_name = existing_photos[0]["filename"] if existing_photos else (saved_new[0]["filename"] if saved_new else None)
 
+        uid = session.get("user_id")
+        is_org_user = _is_org()
+        org_nama = (session.get("nama") or session.get("username") or "") if is_org_user else ""
         rec = {
             **f,
             "foto": foto_name,
@@ -818,7 +1116,11 @@ def create_app():
             "kelompok_rentan": kelompok_rentan,
             "status_bantuan": status_bantuan,
             "deskripsi_kebutuhan": deskripsi_kebutuhan,
-            "petugas_nama": session.get("nama") or session.get("username") or "",
+            "petugas_nama": f"Organisasi: {org_nama}" if is_org_user else (session.get("nama") or session.get("username") or ""),
+            "created_by_user_id": uid,
+            "org_id": uid if is_org_user else None,
+            "sumber_lembaga": org_nama,
+            "asal_peran": "organisasi" if is_org_user else (session.get("role") or "petugas"),
         }
         required = {
             **rules.DEFAULT_REQUIRED,
@@ -916,6 +1218,9 @@ def create_app():
                 "tanggal_diterima": ar.get("tanggal_diterima", ""),
                 "keterangan": ar.get("keterangan", ""),
                 "status_verifikasi": "menunggu_verifikasi",
+                "org_id": uid if is_org_user else None,
+                "nama_lembaga": org_nama,
+                "asal_peran": "organisasi" if is_org_user else (session.get("role") or "petugas"),
             })
 
         dups = [i for i in issues if i["code"].startswith("DUP_")]
@@ -934,6 +1239,8 @@ def create_app():
         r = db.get_report(rid)
         if not r or r["status"] != "draft":
             abort(404)
+        if _is_org() and not _org_owns_report(r):
+            abort(403)
         photo = db.get_report_photo(pid)
         if not photo or photo["report_id"] != rid:
             abort(404)
@@ -943,10 +1250,18 @@ def create_app():
 
     @app.get("/draft")
     def drafts():
-        return render_template("drafts.html", rows=db.list_reports("draft"))
+        if _is_org():
+            uid = session.get("user_id")
+            rows = db.list_reports("draft", created_by_user_id=uid, org_id=uid)
+        else:
+            rows = db.list_reports("draft")
+        return render_template("drafts.html", rows=rows)
 
     @app.post("/draft/<rid>/hapus")
     def delete_draft(rid):
+        r = db.get_report(rid)
+        if r and _is_org() and not _org_owns_report(r):
+            abort(403)
         gone = db.delete_draft(rid, upload_dir=config.UPLOAD_DIR)
         if not gone:
             abort(404)
@@ -959,6 +1274,8 @@ def create_app():
         r = db.get_report(rid)
         if not r:
             abort(404)
+        if _is_org() and not _org_owns_report(r):
+            abort(403)
         if r["status"] == "draft":
             return redirect(url_for("new_report", draft=rid))
         refs = _ref_map(db.list_reports())
@@ -1139,6 +1456,8 @@ def create_app():
 
     @app.get("/verifikasi")
     def review():
+        if _is_org():
+            abort(403)
         st = request.args.get("status") or None
         if st == "draft":
             return redirect(url_for("drafts"))
@@ -1169,6 +1488,8 @@ def create_app():
 
     @app.route("/ringkasan", methods=["GET", "POST"])
     def summary():
+        if _is_org():
+            abort(403)
         facts = llm.build_facts(db.list_reports())
         result = llm.summarize(facts, oidc_token=request.headers.get("x-vercel-oidc-token") if config.IS_VERCEL else None) if request.method == "POST" else None
         return render_template("summary.html", facts=facts, result=result, kab=KABUPATEN)
@@ -1179,11 +1500,22 @@ def create_app():
 
     @app.get("/foto/<name>")
     def foto(name):
+        safe = secure_filename(name)
+        if _is_org():
+            uid = session.get("user_id")
+            own_reports = db.list_reports(created_by_user_id=uid, org_id=uid) + db.list_reports("draft", created_by_user_id=uid, org_id=uid)
+            allowed_files = {r.get("foto") for r in own_reports if r.get("foto")}
+            for r in own_reports:
+                for p in r.get("photos") or []:
+                    if p.get("filename"):
+                        allowed_files.add(p["filename"])
+            if safe not in allowed_files:
+                abort(403)
         if config.CLOUD_DB:
-            data = cloud_db.load_photo(secure_filename(name))
+            data = cloud_db.load_photo(safe)
             if data is None:
                 abort(404)
             return send_file(BytesIO(data), mimetype="image/jpeg", max_age=0)
-        return send_from_directory(config.UPLOAD_DIR, secure_filename(name))
+        return send_from_directory(config.UPLOAD_DIR, safe)
 
     return app

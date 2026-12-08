@@ -50,6 +50,7 @@
       <tr>
         <th>ID</th>
         <th>Pelapor &amp; Lokasi</th>
+        <th>Asal Data</th>
         <th>Foto</th>
         <th>AI</th>
         <th>Catatan Petugas</th>
@@ -65,6 +66,9 @@
         <td>
           <b>{{ r.nama }}</b><br>
           <small class="sub">{{ r.nik|mask_nik }} &middot; {{ r|lokasi }}</small>
+        </td>
+        <td style="font-size:12px">
+          <span class="chip {{ 'amber' if r.asal_peran == 'organisasi' else 'blue' }}">{{ r.asal_data_label }}</span>
         </td>
         <td>
           {% if r.foto %}
@@ -133,7 +137,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--mute)">Belum ada laporan yang sesuai.</td></tr>
+      <tr><td colspan="9" style="text-align:center;padding:24px;color:var(--mute)">Belum ada laporan yang sesuai.</td></tr>
       {% endfor %}
     </tbody>
   </table>

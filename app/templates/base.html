@@ -22,14 +22,30 @@
 {% endif %}
 {% if user_role == 'petugas' %}
 <a href="/petugas/dashboard" class="{{ 'on' if p.startswith('/petugas') }}">Dashboard Petugas</a>
-{% elif user_role == 'admin' %}
-<a href="/admin/dashboard" class="{{ 'on' if p=='/admin/dashboard' }}">Dashboard Admin</a>
-<a href="/admin/pemantauan-bantuan" class="{{ 'on' if p.startswith('/admin/pemantauan-bantuan') }}">Pemantauan Bantuan</a>
-{% endif %}
+<a href="/bantuan" class="{{ 'on' if p.startswith('/bantuan') }}">Pemantauan Bantuan</a>
 <a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
 <a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
 <a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
 <a href="/ringkasan" class="{{ 'on' if p=='/ringkasan' }}">Ringkasan AI</a>
+{% elif user_role == 'admin' %}
+<a href="/admin/dashboard" class="{{ 'on' if p=='/admin/dashboard' }}">Dashboard Admin</a>
+<a href="/admin/pemantauan-bantuan" class="{{ 'on' if p.startswith('/admin/pemantauan-bantuan') }}">Pemantauan Bantuan</a>
+<a href="/admin/organisasi" class="{{ 'on' if p.startswith('/admin/organisasi') }}">Kelola Organisasi</a>
+<a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
+<a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
+<a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
+<a href="/ringkasan" class="{{ 'on' if p=='/ringkasan' }}">Ringkasan AI</a>
+{% elif user_role == 'organisasi' %}
+<a href="/bantuan" class="{{ 'on' if p.startswith('/bantuan') }}">Pemantauan Bantuan</a>
+<a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
+<a href="/organisasi/laporan" class="{{ 'on' if p.startswith('/organisasi/laporan') or p.startswith('/laporan/T') }}">Laporan Saya</a>
+<a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
+{% else %}
+<a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
+<a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
+<a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
+<a href="/ringkasan" class="{{ 'on' if p=='/ringkasan' }}">Ringkasan AI</a>
+{% endif %}
 <a href="/panduan" class="{{ 'on' if p=='/panduan' }}">Panduan</a>
 <div class="disc" style="margin-top:20px">Asesmen setelah lokasi aman. Jangan unggah data identitas korban yang tidak perlu.</div></nav>
 <main>{% with m = get_flashed_messages(with_categories=true) %}{% for cat,msg in m %}<div class="flash {{cat}}">{{ msg }}</div>{% endfor %}{% endwith %}

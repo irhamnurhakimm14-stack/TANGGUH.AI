@@ -75,6 +75,77 @@ LABEL_STATUS_VERIFIKASI_BANTUAN = {
     "ditolak": "Ditolak",
 }
 
+# Kamus label rapi untuk sumber/lembaga dan jenis bantuan
+SUMBER = {
+    "pemerintah": "Pemerintah / BPBD",
+    "lembaga_ngo": "Lembaga / NGO",
+    "ngo": "Lembaga / NGO",
+    "swasta": "Swasta / CSR",
+    "relawan": "Komunitas / Relawan",
+    "perorangan": "Perorangan / Donatur",
+    "pemerintah_lain": "Pemerintah Daerah Lain",
+    "tidak_diketahui": "Tidak Diketahui",
+}
+
+ORG_TYPES = (
+    "lembaga_ngo",
+    "swasta",
+    "relawan",
+    "perorangan",
+    "pemerintah_lain",
+)
+
+JENIS = {
+    "makanan": "Makanan / Pangan",
+    "air_bersih": "Air Bersih & Sanitasi",
+    "hunian": "Hunian / Tenda / Terpal",
+    "kesehatan": "Kesehatan & Obat-obatan",
+    "pakaian": "Pakaian & Selimut",
+    "lainnya": "Bantuan Lainnya",
+}
+
+STATUS_RENCANA = {
+    "direncanakan": "Direncanakan",
+    "dilaksanakan": "Sedang Dilaksanakan",
+    "selesai": "Selesai",
+    "dibatalkan": "Dibatalkan",
+}
+
+
+def label_sumber(val: Any) -> str:
+    """Ubah kode sumber/tipe organisasi mentah menjadi label tampilan yang rapi."""
+    if not val:
+        return "-"
+    s = str(val).strip()
+    low = s.lower()
+    if low in SUMBER:
+        return SUMBER[low]
+    if ":" in s:
+        prefix, rest = s.split(":", 1)
+        p_low = prefix.strip().lower().replace(" ", "_")
+        # Cocokkan variasi seperti "ngo", "lembaga_ngo", "tidak_diketahui"
+        if p_low in SUMBER:
+            p_lbl = SUMBER[p_low]
+            r_clean = rest.strip()
+            return f"{p_lbl}: {r_clean}" if r_clean else p_lbl
+    return s
+
+
+def label_jenis(val: Any) -> str:
+    """Ubah kode jenis bantuan mentah menjadi label tampilan yang rapi."""
+    if not val:
+        return "-"
+    s = str(val).strip()
+    low = s.lower().replace(" ", "_")
+    if low in JENIS:
+        return JENIS[low]
+    # Cek via mapping kategori kanonik bila cocok persis dengan kata kunci
+    if low in AID_TO_NEED_MAP:
+        canon = AID_TO_NEED_MAP[low].replace(" ", "_")
+        if canon in JENIS:
+            return JENIS[canon]
+    return s
+
 
 def rule_result(kode: str, tingkat: str, pesan: str, bukti: dict[str, Any]) -> dict[str, Any]:
     """Format standar hasil eksekusi aturan."""
@@ -605,3 +676,228 @@ def evaluate_aid_and_urgency(
                     results.append(overlap)
 
     return results
+
+
+# ---------------------------------------------------------------------------
+# Definisi Terpadu Mendesak, Agregasi Wilayah, dan Deteksi Tumpang Tindih Rencana
+# ---------------------------------------------------------------------------
+
+def is_mendesak_belum_terpenuhi(report: dict, report_aids: list[dict] | None = None) -> bool:
+    """Definisi tunggal: mendesak = skor urgensi >= 5 DAN belum ada bantuan berstatus 'diterima'."""
+    skor = int(report.get("skor_urgensi") or 0)
+    has_confirmed = any((a.get("status_verifikasi") or "").lower() == "diterima" for a in (report_aids or []))
+    return skor >= 5 and not has_confirmed
+
+
+def _norm_wilayah(val: Any) -> str:
+    return re.sub(r"\s+", " ", str(val or "").strip().lower())
+
+
+def aggregate_wilayah_stats(
+    all_reports: list[dict],
+    all_aids: list[dict],
+    all_plans: list[dict] | None = None,
+) -> list[dict[str, Any]]:
+    """Menghitung statistik agregat per wilayah (desa/nagari + kecamatan) tanpa data pribadi."""
+    aids_by_rep: dict[str, list[dict]] = {}
+    for a in all_aids:
+        aids_by_rep.setdefault(a.get("report_id", ""), []).append(a)
+
+    # Kelompokkan rencana aktif ('direncanakan', 'dilaksanakan') per wilayah
+    plans_by_wilayah: dict[str, list[dict]] = {}
+    for p in (all_plans or []):
+        if (p.get("status") or "").lower() not in ("direncanakan", "dilaksanakan"):
+            continue
+        w_name = _norm_wilayah(p.get("wilayah_nama"))
+        kec_name = _norm_wilayah(p.get("kecamatan"))
+        plans_by_wilayah.setdefault(f"{w_name}|{kec_name}", []).append(p)
+        plans_by_wilayah.setdefault(w_name, []).append(p)
+
+    per_wilayah: dict[str, dict[str, Any]] = {}
+    for r in all_reports:
+        desa = (r.get("desa") or r.get("nagari") or "Wilayah Lain").strip()
+        kec = (r.get("kecamatan") or "-").strip()
+        wkey = f"{desa} ({kec})"
+        if wkey not in per_wilayah:
+            per_wilayah[wkey] = {
+                "desa": desa,
+                "kecamatan": kec,
+                "total_rumah": 0,
+                "total_skor_urgensi": 0,
+                "belum_ada_bantuan_terkonfirmasi": 0,
+                "terkonfirmasi_count": 0,
+                "mendesak_belum_dibantu": 0,
+                "kebutuhan_counter": {},
+            }
+        pw = per_wilayah[wkey]
+        pw["total_rumah"] += 1
+        pw["total_skor_urgensi"] += int(r.get("skor_urgensi") or 0)
+
+        rep_aids = aids_by_rep.get(r.get("id", ""), [])
+        has_confirmed = any((a.get("status_verifikasi") or "").lower() == "diterima" for a in rep_aids)
+        if has_confirmed:
+            pw["terkonfirmasi_count"] += 1
+        else:
+            pw["belum_ada_bantuan_terkonfirmasi"] += 1
+
+        if is_mendesak_belum_terpenuhi(r, rep_aids):
+            pw["mendesak_belum_dibantu"] += 1
+
+        raw_needs = r.get("kebutuhan_mendesak") or []
+        if isinstance(raw_needs, str):
+            raw_needs = [x.strip() for x in raw_needs.split(",") if x.strip()]
+        for need in raw_needs:
+            key_n = str(need).strip().lower().replace(" ", "_")
+            if key_n:
+                pw["kebutuhan_counter"][key_n] = pw["kebutuhan_counter"].get(key_n, 0) + 1
+
+    wilayah_list: list[dict[str, Any]] = []
+    for wkey, pw in per_wilayah.items():
+        avg_score = round(pw["total_skor_urgensi"] / max(1, pw["total_rumah"]), 1)
+        top_needs = sorted(pw["kebutuhan_counter"].items(), key=lambda x: x[1], reverse=True)
+        top_needs_str = ", ".join(f"{label_jenis(k)} ({v})" for k, v in top_needs[:3]) or "-"
+
+        if avg_score >= 8:
+            kategori_urgensi, badge_class = "Kritis", "red"
+        elif avg_score >= 6:
+            kategori_urgensi, badge_class = "Tinggi", "amber"
+        elif avg_score >= 4:
+            kategori_urgensi, badge_class = "Sedang", "amber"
+        else:
+            kategori_urgensi, badge_class = "Rendah", "blue"
+
+        if pw["terkonfirmasi_count"] == 0:
+            status_wilayah = "perlu_dibantu"
+            status_wilayah_label = "Perlu dibantu"
+            status_wilayah_badge = "red"
+        elif pw["belum_ada_bantuan_terkonfirmasi"] > 0:
+            status_wilayah = "sebagian"
+            status_wilayah_label = "Sebagian"
+            status_wilayah_badge = "amber"
+        else:
+            status_wilayah = "sudah_terpenuhi"
+            status_wilayah_label = "Sudah terpenuhi"
+            status_wilayah_badge = "blue"
+
+        w_norm = _norm_wilayah(pw["desa"])
+        k_norm = _norm_wilayah(pw["kecamatan"])
+        matched_plans = plans_by_wilayah.get(f"{w_norm}|{k_norm}") or []
+        if not matched_plans and k_norm in ("", "-"):
+            matched_plans = plans_by_wilayah.get(w_norm, [])
+
+        wilayah_list.append({
+            "wilayah": wkey,
+            "desa": pw["desa"],
+            "kecamatan": pw["kecamatan"],
+            "total_rumah": pw["total_rumah"],
+            "belum_ada_bantuan_terkonfirmasi": pw["belum_ada_bantuan_terkonfirmasi"],
+            "terkonfirmasi_count": pw["terkonfirmasi_count"],
+            "mendesak_belum_dibantu": pw["mendesak_belum_dibantu"],
+            "avg_skor": avg_score,
+            "kategori_urgensi": kategori_urgensi,
+            "badge_class": badge_class,
+            "status_wilayah": status_wilayah,
+            "status_wilayah_label": status_wilayah_label,
+            "status_wilayah_badge": status_wilayah_badge,
+            "top_needs": top_needs_str,
+            "need_keys": list(pw["kebutuhan_counter"].keys()),
+            "active_plans": matched_plans,
+        })
+
+    # Urutan default: paling mendesak & belum dibantu di atas
+    wilayah_list.sort(
+        key=lambda x: (-x["mendesak_belum_dibantu"], -x["belum_ada_bantuan_terkonfirmasi"], -x["avg_skor"])
+    )
+    return wilayah_list
+
+
+def detect_plan_overlap(
+    new_plan: dict[str, Any],
+    existing_plans: list[dict[str, Any]],
+    wilayah_stats: list[dict[str, Any]] | None = None,
+    max_days: int = DEFAULT_MAX_OVERLAP_DAYS,
+) -> dict[str, Any] | None:
+    """Aturan murni deteksi potensi tumpang tindih rencana bantuan antar lembaga.
+
+    Jika wilayah + jenis yang sama sudah memiliki rencana lembaga LAIN dengan status
+    'direncanakan' atau 'dilaksanakan' dalam rentang <= 7 hari dari tanggal_rencana,
+    kembalikan {kode, tingkat, pesan, bukti} dengan saran wilayah lain yang masih 'Perlu dibantu'.
+    Peringatan ini TIDAK memblokir organisasi untuk melanjutkan rencana.
+    """
+    new_org = new_plan.get("org_id")
+    new_wil = _norm_wilayah(new_plan.get("wilayah_nama"))
+    new_kec = _norm_wilayah(new_plan.get("kecamatan"))
+    new_cat = map_aid_to_need(new_plan.get("jenis") or "")
+    new_date = parse_date(new_plan.get("tanggal_rencana"))
+
+    if not new_wil or not new_cat or new_date is None:
+        return None
+
+    konflik: list[dict[str, Any]] = []
+    for p in existing_plans:
+        if new_plan.get("id") and p.get("id") == new_plan.get("id"):
+            continue
+        if (p.get("status") or "").lower() not in ("direncanakan", "dilaksanakan"):
+            continue
+        if new_org is not None and p.get("org_id") == new_org:
+            continue
+        other_wil = _norm_wilayah(p.get("wilayah_nama"))
+        if other_wil != new_wil:
+            continue
+        other_kec = _norm_wilayah(p.get("kecamatan"))
+        if new_kec and other_kec and new_kec != "-" and other_kec != "-" and other_kec != new_kec:
+            continue
+        other_cat = map_aid_to_need(p.get("jenis") or "")
+        if other_cat != new_cat:
+            continue
+        other_date = parse_date(p.get("tanggal_rencana"))
+        if other_date is None:
+            continue
+        diff_days = abs((new_date - other_date).days)
+        if diff_days <= max_days:
+            konflik.append({
+                "plan_id": p.get("id"),
+                "lembaga": p.get("org_nama") or f"Organisasi #{p.get('org_id')}",
+                "jenis": label_jenis(p.get("jenis")),
+                "tanggal_rencana": p.get("tanggal_rencana"),
+                "status": p.get("status"),
+                "selisih_hari": diff_days,
+            })
+
+    if not konflik:
+        return None
+
+    # Cari saran wilayah lain yang masih 'Perlu dibantu'
+    saran_wilayah: list[str] = []
+    for w in (wilayah_stats or []):
+        if w.get("status_wilayah") == "perlu_dibantu" and _norm_wilayah(w.get("desa")) != new_wil:
+            saran_wilayah.append(f"{w['desa']} ({w['kecamatan']})")
+        if len(saran_wilayah) >= 3:
+            break
+
+    first = konflik[0]
+    saran_txt = (
+        f" Pertimbangkan wilayah lain yang masih perlu dibantu: {', '.join(saran_wilayah)}."
+        if saran_wilayah
+        else ""
+    )
+    pesan = (
+        f"Potensi Tumpang Tindih – Perlu Koordinasi: {first['lembaga']} sudah merencanakan "
+        f"{first['jenis']} di {new_plan.get('wilayah_nama')} pada {first['tanggal_rencana']} "
+        f"(selisih {first['selisih_hari']} hari).{saran_txt}"
+    )
+
+    return rule_result(
+        kode="OVERLAP_RENCANA_BANTUAN",
+        tingkat="warning",
+        pesan=pesan,
+        bukti={
+            "wilayah": new_plan.get("wilayah_nama"),
+            "kecamatan": new_plan.get("kecamatan"),
+            "jenis": label_jenis(new_plan.get("jenis")),
+            "tanggal_rencana": new_plan.get("tanggal_rencana"),
+            "selisih_hari": first["selisih_hari"],
+            "konflik": konflik,
+            "saran_wilayah": saran_wilayah,
+        },
+    )

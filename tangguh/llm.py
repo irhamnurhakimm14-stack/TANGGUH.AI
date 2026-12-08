@@ -66,7 +66,7 @@ def _parse_plan(text,n):
 
 def summarize(facts,caller=None,oidc_token=None):
     fallback=template_summary(facts)
-    def fail(note): return {"text":fallback,"source":"template","note":note}
+    def fail(note): return {"text":fallback,"source":"template","note":note,"order":None}
     if not facts["total_terverifikasi"]: return fail("Tanpa data terverifikasi.")
     prompt,n=_prompt(facts)
     try:
@@ -86,4 +86,55 @@ def summarize(facts,caller=None,oidc_token=None):
         # Report status only; never expose upstream response, auth header, token or prompt.
         return fail(f"Gemini API HTTP {status}; ringkasan template digunakan.")
     except Exception as e: return fail(f"Rencana Gemini gagal atau tidak valid ({type(e).__name__}); ringkasan template digunakan.")
-    return {"text":template_summary(facts,order),"source":"gemini","note":"Gemini menyusun urutan wilayah; fakta dirender dari database. Wajib tinjauan petugas."}
+    return {"text":template_summary(facts,order),"order":order,"source":"gemini","note":"Gemini menyusun urutan wilayah; fakta dirender dari database. Wajib tinjauan petugas."}
+
+
+def build_view(facts, wilayah_stats=None, order=None):
+    """Data siap tampil untuk halaman Ringkasan (hanya angka agregat, tanpa data pribadi)."""
+    stats = {}
+    for w in (wilayah_stats or []):
+        stats[(str(w.get("desa","")).strip().lower(), str(w.get("kecamatan","")).strip().lower())] = w
+    names = list(facts["per_desa"])
+    rank = {}
+    if order:
+        for pos, idx in enumerate(order):
+            if idx < len(names): rank[idx] = pos + 1
+    merged = {}  # wilayah yang sama dengan huruf besar/kecil berbeda digabung jadi satu baris
+    for i, name in enumerate(names):
+        d = facts["per_desa"][name]
+        desa, _, rest = name.partition(" (")
+        kec = rest.rstrip(")").split(",")[0].strip()
+        key = (desa.strip().lower(), kec.lower())
+        m = merged.setdefault(key, {"desa": desa.title() if desa.isupper() else desa, "kec": kec.title() if kec.isupper() else kec,
+                                    "d": {"jumlah": 0, **dict.fromkeys(KAT_LABEL, 0), "belum_ditetapkan": 0}, "rank": None})
+        for k in m["d"]: m["d"][k] += d.get(k, 0)
+        if rank.get(i) and (m["rank"] is None or rank[i] < m["rank"]): m["rank"] = rank[i]
+    rows = []
+    for key, m in merged.items():
+        d = m["d"]; cov = stats.get(key)
+        total = max(d["jumlah"], 1)
+        segs = [(k, d.get(k, 0)) for k in KAT_LABEL] + [("none", d.get("belum_ditetapkan", 0))]
+        rows.append({
+            "desa": m["desa"], "kecamatan": m["kec"], "jumlah": d["jumlah"], "rank": m["rank"],
+            "segs": [{"k": k, "n": n, "pct": round(n * 100 / total, 1), "label": KAT_LABEL.get(k, "belum ditetapkan")} for k, n in segs if n],
+            "berat_hanyut": d.get("berat", 0) + d.get("hanyut", 0),
+            "bantuan": cov["status_wilayah_label"] if cov else None,
+            "bantuan_badge": cov["status_wilayah_badge"] if cov else "",
+            "bantuan_status": cov["status_wilayah"] if cov else "",
+            "mendesak": cov["mendesak_belum_dibantu"] if cov else 0,
+        })
+    rows.sort(key=lambda r: (-r["jumlah"], r["desa"]))
+    if order:
+        rows.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0))
+    cats = facts["per_kategori"]
+    total = max(facts["total_terverifikasi"], 1)
+    top_kat = max(cats, key=lambda k: cats[k]) if facts["total_terverifikasi"] else None
+    belum = [r for r in rows if r["bantuan_status"] == "perlu_dibantu"]
+    sorot = []
+    if facts.get("wilayah_terbanyak"):
+        w = facts["wilayah_terbanyak"]; sorot.append(("Wilayah terbanyak laporan", f"{w['nama'].partition(' (')[0]} ({w['jumlah']} rumah)"))
+    if top_kat and cats[top_kat]:
+        sorot.append(("Kerusakan paling banyak", f"{KAT_LABEL[top_kat].capitalize()} ({cats[top_kat]} rumah, {round(cats[top_kat]*100/total)}%)"))
+    if wilayah_stats is not None:
+        sorot.append(("Wilayah belum dibantu", f"{len(belum)} wilayah belum menerima bantuan terkonfirmasi" if belum else "Semua wilayah sudah menerima bantuan"))
+    return {"rows": rows, "sorot": sorot, "kat": [{"k": k, "label": KAT_LABEL[k], "n": cats[k], "pct": round(cats[k]*100/total, 1)} for k in KAT_LABEL]}

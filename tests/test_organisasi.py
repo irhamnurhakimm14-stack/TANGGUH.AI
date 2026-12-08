@@ -147,7 +147,6 @@ def test_hak_akses_dan_privasi_organisasi(org_client):
         "/admin/organisasi",
         "/petugas/dashboard",
         "/verifikasi",
-        "/ringkasan",
         "/laporan/TG-001",
         "/laporan/baru?draft=TG-002",
         "/foto/rahasia.jpg",
@@ -167,6 +166,13 @@ def test_hak_akses_dan_privasi_organisasi(org_client):
     assert "1302131409507777" not in html
     assert "1302****7777" not in html
     assert "-0.99111" not in html
+
+    # Ringkasan AI boleh dibuka organisasi, tetapi hanya angka agregat (tanpa nama/NIK/koordinat)
+    for method in ("get", "post"):
+        r_sum = getattr(org_client, method)("/ringkasan")
+        assert r_sum.status_code == 200
+        sh = r_sum.get_data(as_text=True)
+        assert "Budi Rahasia Warga" not in sh and "1302131409507777" not in sh and "-0.99111" not in sh
 
     # Organisasi BOLEH input laporan dan melihat laporan miliknya sendiri
     r_post = org_client.post(
@@ -372,3 +378,54 @@ def test_migrasi_non_destruktif_tabel_organisasi_dan_aid_plans(tmp_path, monkeyp
     assert r is not None and r["nama"] == "Data Lama Utuh" and r["status"] == "terverifikasi"
     assert db.list_aid_plans() == []
     assert db.list_organizations() == []
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Filter wilayah terintegrasi, tab admin, urutan menu, ringkasan AI
+# ──────────────────────────────────────────────────────────────────────────────
+def _seed_two_wilayah():
+    _seed_citizen_report(rid="TG-101", nama="Warga A", nik="1302131409501111", koordinat="-0.9 S 100.4 E")
+    db.insert_report({"id": "TG-102", "nama": "Warga B", "nik": "1302131409502222", "status": "terverifikasi",
+                      "kecamatan": "Kecamatan Lain", "desa": "Desa Lain", "skor_urgensi": 9,
+                      "kebutuhan_mendesak": ["hunian"], "kerusakan_final": "berat"}, [], "belum_diperiksa")
+
+
+def test_filter_wilayah_dan_kartu_konsisten(org_client):
+    from tangguh import bantuan_rules as br
+    _seed_two_wilayah()
+    rows = br.aggregate_wilayah_stats(db.list_reports(), db.list_aid_records(), [])
+    allsum = br.ringkas_wilayah(rows)
+    assert allsum["total_rumah"] == sum(w["total_rumah"] for w in rows)
+    f = br.filter_wilayah(rows, kecamatan="kecamatan lain")
+    assert [w["kecamatan"] for w in f] == ["Kecamatan Lain"]
+    assert br.ringkas_wilayah(f)["n_wilayah"] == 1
+    assert all(w["status_wilayah"] == "perlu_dibantu" for w in br.filter_wilayah(rows, status="perlu_dibantu"))
+
+
+def test_kartu_org_ikut_filter(org_client):
+    db.create_organization_user("org_f", "pass1234", "Lembaga F Fiktif", "lembaga_ngo")
+    _seed_two_wilayah()
+    _login(org_client, "org_f", "pass1234")
+    full = org_client.get("/bantuan").get_data(as_text=True)
+    filt = org_client.get("/bantuan?kecamatan=kecamatan+lain").get_data(as_text=True)
+    assert "Desa Lain" in filt and "dari 2 wilayah" in filt
+    assert "Menampilkan <b>1</b> dari 2" in filt and "Menampilkan <b>2</b> dari 2" in full
+
+
+def test_menu_draft_di_bawah_input_laporan(org_client):
+    db.create_organization_user("org_n", "pass1234", "Lembaga N Fiktif", "lembaga_ngo")
+    _login(org_client, "org_n", "pass1234")
+    html = org_client.get("/bantuan").get_data(as_text=True)
+    assert html.index("Input Laporan") < html.index(">Draft") < html.index("Laporan Saya")
+    assert "Ringkasan AI" in html
+
+
+def test_admin_pemantauan_tab_dan_belum_dibantu(org_client):
+    c = org_client
+    _seed_two_wilayah()
+    _login(c, "admin", "admin123")
+    for tab in ("ringkasan", "belum", "wilayah", "rencana", "verifikasi"):
+        r = c.get(f"/admin/pemantauan-bantuan?tab={tab}")
+        assert r.status_code == 200, tab
+    html = c.get("/admin/pemantauan-bantuan?tab=belum").get_data(as_text=True)
+    assert "Desa Lain" in html and "/laporan/TG-102" in html

@@ -1,0 +1,26 @@
+{# Filter wilayah bersama (admin & organisasi). Variabel: filter_action, filter_tab, f_jenis, f_kec, f_status, jenis_options, kecamatan_options, wilayah_total, ws #}
+<form class="card" method="get" action="{{ filter_action }}" style="padding:12px 16px;margin-bottom:12px">
+  <input type="hidden" name="tab" value="{{ filter_tab }}">
+  <div class="filter-row">
+    <label>Kebutuhan
+      <select name="jenis" onchange="this.form.submit()">
+        <option value="">Semua</option>
+        {% for k, lbl in jenis_options.items() %}<option value="{{ k }}" {% if f_jenis == k %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+      </select></label>
+    <label>Kecamatan
+      <select name="kecamatan" onchange="this.form.submit()">
+        <option value="">Semua</option>
+        {% for kec in kecamatan_options %}<option value="{{ kec|lower }}" {% if f_kec == kec|lower %}selected{% endif %}>{{ kec }}</option>{% endfor %}
+      </select></label>
+    <label>Status
+      <select name="status_wilayah" onchange="this.form.submit()">
+        <option value="">Semua</option>
+        <option value="perlu_dibantu" {% if f_status == 'perlu_dibantu' %}selected{% endif %}>Belum dibantu</option>
+        <option value="sebagian" {% if f_status == 'sebagian' %}selected{% endif %}>Sebagian dibantu</option>
+        <option value="sudah_terpenuhi" {% if f_status == 'sudah_terpenuhi' %}selected{% endif %}>Sudah dibantu</option>
+      </select></label>
+    <noscript><button class="btn" style="padding:8px 12px">Terapkan</button></noscript>
+    {% if f_jenis or f_kec or f_status %}<a class="btn sec" style="padding:8px 12px" href="{{ filter_action }}?tab={{ filter_tab }}">Reset</a>{% endif %}
+  </div>
+  <div class="filter-note">Menampilkan <b>{{ ws.n_wilayah }}</b> dari {{ wilayah_total }} wilayah{% if f_jenis or f_kec or f_status %} (filter aktif; angka kartu di atas ikut berubah){% endif %}.</div>
+</form>

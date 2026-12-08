@@ -547,15 +547,53 @@ def create_app():
                 if ovp:
                     plan_overlaps[pl["id"]] = ovp
 
+        f_jenis = (request.args.get("jenis") or "").strip().lower()
+        f_kec = (request.args.get("kecamatan") or "").strip().lower()
+        f_status = (request.args.get("status_wilayah") or "").strip().lower()
+        tab = request.args.get("tab") or ("verifikasi" if request.args.get("status_verifikasi") else "ringkasan")
+        if tab not in ("ringkasan", "belum", "wilayah", "rencana", "verifikasi"):
+            tab = "ringkasan"
+        wilayah_view = bantuan_rules.filter_wilayah(wilayah_list, f_jenis, f_kec, f_status)
+        ws = bantuan_rules.ringkas_wilayah(wilayah_view)
+        kecamatan_options = sorted({w["kecamatan"] for w in wilayah_list if w.get("kecamatan") and w["kecamatan"] != "-"})
+
+        # Rumah yang belum menerima bantuan terkonfirmasi, dikelompokkan per wilayah (khusus admin)
+        aids_by_rep = {}
+        for a in all_aids:
+            aids_by_rep.setdefault(a["report_id"], []).append(a)
+        houses_by_wilayah = {}
+        for r in all_reports:
+            if any((a.get("status_verifikasi") or "").lower() == "diterima" for a in aids_by_rep.get(r["id"], [])):
+                continue
+            key = f"{(r.get('desa') or r.get('nagari') or 'Wilayah Lain').strip()} ({(r.get('kecamatan') or '-').strip()})"
+            houses_by_wilayah.setdefault(key, []).append(r)
+        for lst in houses_by_wilayah.values():
+            lst.sort(key=lambda r: -int(r.get("skor_urgensi") or 0))
+        belum_list = [w for w in wilayah_view if w["status_wilayah"] in ("perlu_dibantu", "sebagian")]
+        n_menunggu = sum(1 for a in all_aids if (a.get("status_verifikasi") or "") == "menunggu_verifikasi")
+        n_plan_aktif = sum(1 for p in all_plans if (p.get("status") or "") in ("direncanakan", "dilaksanakan"))
+
         return render_template(
             "admin_pemantauan_bantuan.html",
+            tab=tab,
             summary=summary,
-            wilayah_list=wilayah_list,
+            ws=ws,
+            wilayah_list=wilayah_view,
+            wilayah_total=len(wilayah_list),
+            belum_list=belum_list,
+            houses_by_wilayah=houses_by_wilayah,
+            n_menunggu=n_menunggu,
+            n_plan_aktif=n_plan_aktif,
             overlap_details=overlap_details,
             aid_records=filtered_aids,
             aid_filter=aid_filter,
             all_plans=all_plans,
             plan_overlaps=plan_overlaps,
+            kecamatan_options=kecamatan_options,
+            jenis_options=bantuan_rules.JENIS,
+            f_jenis=f_jenis,
+            f_kec=f_kec,
+            f_status=f_status,
         )
 
     @app.post("/admin/rencana/<int:plan_id>/status")
@@ -648,17 +686,8 @@ def create_app():
         wilayah_all = bantuan_rules.aggregate_wilayah_stats(all_reports, all_aids, all_plans)
         kecamatan_options = sorted({w["kecamatan"] for w in wilayah_all if w.get("kecamatan") and w["kecamatan"] != "-"})
 
-        wilayah_filtered = []
-        for w in wilayah_all:
-            if f_kec and (w.get("kecamatan") or "").lower() != f_kec:
-                continue
-            if f_status and w.get("status_wilayah") != f_status:
-                continue
-            if f_jenis:
-                need_keys = [bantuan_rules.map_aid_to_need(k) for k in w.get("need_keys", [])]
-                if bantuan_rules.map_aid_to_need(f_jenis) not in need_keys:
-                    continue
-            wilayah_filtered.append(w)
+        wilayah_filtered = bantuan_rules.filter_wilayah(wilayah_all, f_jenis, f_kec, f_status)
+        ws = bantuan_rules.ringkas_wilayah(wilayah_filtered)
 
         uid = session.get("user_id")
         my_plans = [p for p in all_plans if p.get("org_id") == uid] if session.get("role") == "organisasi" else all_plans
@@ -669,6 +698,8 @@ def create_app():
             "bantuan_organisasi.html",
             tab=tab,
             summary=summary,
+            ws=ws,
+            wilayah_total=len(wilayah_all),
             wilayah_list=wilayah_filtered,
             wilayah_perlu_dibantu_count=wilayah_perlu_dibantu_count,
             my_active_plans_count=my_active_plans_count,
@@ -1488,11 +1519,13 @@ def create_app():
 
     @app.route("/ringkasan", methods=["GET", "POST"])
     def summary():
-        if _is_org():
-            abort(403)
+        # Organisasi boleh melihat ringkasan, tetapi hanya angka agregat per wilayah (tanpa nama/NIK/koordinat).
         facts = llm.build_facts(db.list_reports())
         result = llm.summarize(facts, oidc_token=request.headers.get("x-vercel-oidc-token") if config.IS_VERCEL else None) if request.method == "POST" else None
-        return render_template("summary.html", facts=facts, result=result, kab=KABUPATEN)
+        wilayah = bantuan_rules.aggregate_wilayah_stats(db.list_reports(), db.list_aid_records(), db.list_aid_plans())
+        view = llm.build_view(facts, wilayah, result.get("order") if result else None)
+        ws = bantuan_rules.ringkas_wilayah(wilayah)
+        return render_template("summary.html", facts=facts, result=result, kab=KABUPATEN, view=view, ws=ws, is_org=_is_org())
 
     @app.get("/panduan")
     def guide():

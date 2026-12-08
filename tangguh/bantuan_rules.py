@@ -811,6 +811,38 @@ def aggregate_wilayah_stats(
     return wilayah_list
 
 
+def filter_wilayah(wilayah_list: list[dict[str, Any]], jenis: str = "", kecamatan: str = "", status: str = "") -> list[dict[str, Any]]:
+    """Filter tunggal untuk halaman admin & organisasi (jenis kebutuhan, kecamatan, status wilayah)."""
+    jenis = (jenis or "").strip().lower()
+    kecamatan = (kecamatan or "").strip().lower()
+    status = (status or "").strip().lower()
+    out = []
+    for w in wilayah_list:
+        if kecamatan and (w.get("kecamatan") or "").strip().lower() != kecamatan:
+            continue
+        if status and w.get("status_wilayah") != status:
+            continue
+        if jenis:
+            needs = {map_aid_to_need(k) for k in w.get("need_keys", [])}
+            if map_aid_to_need(jenis) not in needs:
+                continue
+        out.append(w)
+    return out
+
+
+def ringkas_wilayah(wilayah_list: list[dict[str, Any]]) -> dict[str, int]:
+    """Angka kartu ringkasan yang DIHITUNG dari daftar wilayah, jadi selalu sama dengan tabel & ikut filter."""
+    return {
+        "n_wilayah": len(wilayah_list),
+        "total_rumah": sum(w["total_rumah"] for w in wilayah_list),
+        "belum_dibantu_rumah": sum(w["belum_ada_bantuan_terkonfirmasi"] for w in wilayah_list),
+        "mendesak": sum(w["mendesak_belum_dibantu"] for w in wilayah_list),
+        "n_perlu_dibantu": sum(1 for w in wilayah_list if w["status_wilayah"] == "perlu_dibantu"),
+        "n_sebagian": sum(1 for w in wilayah_list if w["status_wilayah"] == "sebagian"),
+        "n_terpenuhi": sum(1 for w in wilayah_list if w["status_wilayah"] == "sudah_terpenuhi"),
+    }
+
+
 def detect_plan_overlap(
     new_plan: dict[str, Any],
     existing_plans: list[dict[str, Any]],

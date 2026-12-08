@@ -1,9 +1,59 @@
-{% extends "base.html" %}{% block body %}
-<h1>Ringkasan Situasi Bencana</h1><p class="sub">Disusun LLM hanya dari data <b>terverifikasi</b> — {{ kab }}.</p>
-<div class="grid3"><div class="card stat"><b>{{ facts.total_terverifikasi }}</b><span>Rumah terverifikasi</span></div>
-<div class="card stat"><b>{{ facts.per_kategori.berat }} / {{ facts.per_kategori.sedang }} / {{ facts.per_kategori.ringan }}</b><span>Berat / Sedang / Ringan</span></div>
-<div class="card stat"><b>{{ facts.per_kategori.hanyut }}</b><span>Hanyut / Hilang</span></div></div>
-<form method="post"><button class="btn">Susun ringkasan</button></form>
-{% if result %}<div class="card" style="margin-top:16px"><span class="pill {{ 'p-lolos' if result.source=='gemini' else 'p-menunggu' }}">sumber: {{ result.source }}</span> <small>{{ result.note }}</small>
-<pre class="sum">{{ result.text }}</pre><div class="disc">Angka berasal dari database. Tinjau sebelum dipakai sebagai laporan resmi.</div></div>{% endif %}
+{% extends "base.html" %}{% block title %}Ringkasan Situasi - TANGGUH.AI{% endblock %}{% block body %}
+<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">
+  <div><h1 style="margin:0 0 4px">Ringkasan Situasi Bencana</h1>
+  <p class="sub" style="margin:0">{{ kab }} · hanya dari laporan <b>terverifikasi</b>{% if is_org %} · angka agregat per wilayah, tanpa data pribadi warga{% endif %}.</p></div>
+  <form method="post"><button class="btn">{{ 'Susun ulang dengan AI' if result else 'Susun dengan AI' }}</button></form>
+</div>
+
+<div class="grid3" style="grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0">
+  <div class="card stat"><b>{{ facts.total_terverifikasi }}</b><span>Rumah terverifikasi</span></div>
+  <div class="card stat"><b>{{ facts.per_kategori.berat + facts.per_kategori.hanyut }}</b><span>Rusak berat / hanyut</span></div>
+  <div class="card stat" style="border-left:4px solid #ea580c"><b style="color:#ea580c">{{ ws.n_perlu_dibantu }}</b><span>Wilayah belum dibantu</span></div>
+  <div class="card stat" style="border-left:4px solid #b91c1c"><b style="color:#b91c1c">{{ ws.mendesak }}</b><span>Rumah mendesak belum dibantu</span></div>
+</div>
+
+{% if not facts.total_terverifikasi %}
+<div class="callout amber">Belum ada laporan terverifikasi, jadi ringkasan belum bisa disusun.</div>
+{% else %}
+<div class="sorot">{% for judul, isi in view.sorot %}<div><b>{{ judul }}</b>{{ isi }}</div>{% endfor %}</div>
+
+{% if result %}
+<div class="callout {{ 'ok' if result.source=='gemini' else 'amber' }}" style="justify-content:flex-start">
+  <span class="pill {{ 'p-lolos' if result.source=='gemini' else 'p-menunggu' }}">{{ 'Disusun Gemini' if result.source=='gemini' else 'Template (tanpa AI)' }}</span>
+  <span class="mini" style="color:inherit">{{ result.note }}</span>
+</div>
+{% endif %}
+
+<div class="card">
+  <h3 style="margin:0 0 2px">Kondisi per wilayah</h3>
+  <small style="color:var(--mute)">{% if result and result.order %}Diurutkan oleh AI sebagai prioritas tinjau (angka tetap dari database).{% else %}Diurutkan dari jumlah rumah terbanyak.{% endif %}</small>
+  <div class="legend">{% for kt in view.kat %}<span><b class="k-{{ kt.k }}"></b>{{ kt.label|capitalize }} ({{ kt.n }})</span>{% endfor %}</div>
+  <table>
+    <thead><tr>{% if result and result.order %}<th>#</th>{% endif %}<th>Wilayah</th><th>Rumah</th><th>Sebaran kerusakan</th><th>Status bantuan</th></tr></thead>
+    <tbody>
+    {% for r in view.rows %}
+      <tr>{% if result and result.order %}<td><b>{{ r.rank or '-' }}</b></td>{% endif %}
+        <td><b>{{ r.desa }}</b><br><small class="sub">{{ r.kecamatan }}</small></td>
+        <td><b>{{ r.jumlah }}</b>{% if r.berat_hanyut %}<br><small style="color:#b91c1c">{{ r.berat_hanyut }} berat/hanyut</small>{% endif %}</td>
+        <td style="min-width:180px"><div class="stackbar" title="{% for sg in r.segs %}{{ sg.label }}: {{ sg.n }}  {% endfor %}">{% for sg in r.segs %}<i class="k-{{ sg.k }}" style="width:{{ sg.pct }}%"></i>{% endfor %}</div>
+          <div class="mini" style="margin-top:3px">{% for sg in r.segs %}{{ sg.n }} {{ sg.label }}{{ ', ' if not loop.last }}{% endfor %}</div></td>
+        <td>{% if r.bantuan %}<span class="chip {{ r.bantuan_badge }}">{{ r.bantuan }}</span>{% if r.mendesak %}<div class="mini" style="color:#b91c1c">{{ r.mendesak }} rumah mendesak</div>{% endif %}{% else %}<span class="mini">-</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if view.rows|length > 15 %}<div class="mini">Gemini hanya mengurutkan 15 wilayah pertama.</div>{% endif %}
+</div>
+
+{% if not is_org and facts.penanganan and not (facts.penanganan|length == 1 and 'belum ditetapkan' in facts.penanganan) %}
+<div class="card" style="margin-top:12px"><h3 style="margin:0 0 6px">Penanganan</h3>{% for k, v in facts.penanganan.items() %}<span class="chip blue">{{ k }}: {{ v }}</span>{% endfor %}</div>
+{% endif %}
+
+{% if result %}
+<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Teks ringkasan untuk disalin</summary>
+  <pre class="sum" id="sumtext" style="margin-top:10px">{{ result.text }}</pre>
+  <button class="btn sec" type="button" onclick="navigator.clipboard.writeText(document.getElementById('sumtext').innerText).then(()=>{this.textContent='Tersalin'})">Salin teks</button>
+</details>
+{% endif %}
+<div class="disc">Angka berasal dari database. Tinjau sebelum dipakai sebagai laporan resmi.</div>
+{% endif %}
 {% endblock %}

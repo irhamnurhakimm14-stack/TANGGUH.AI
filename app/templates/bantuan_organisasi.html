@@ -13,31 +13,17 @@
   </div>
 </div>
 
-<!-- Kartu Ringkasan Agregat -->
-<div class="grid3" style="grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px">
-  <div class="card stat">
-    <b>{{ summary.total_laporan or 0 }}</b>
-    <span>Total Rumah Terdata</span>
-  </div>
-  <div class="card stat" style="border-left:4px solid #b91c1c" title="Cara membaca: rumah dengan skor urgensi >= 5 yang belum memiliki bantuan berstatus Diterima">
-    <b style="color:#b91c1c">{{ summary.lokasi_kebutuhan_mendesak_belum_terpenuhi or 0 }}</b>
-    <span>Mendesak Belum Terpenuhi</span>
-    <small style="display:block;font-size:10px;color:var(--mute);margin-top:2px">Cara membaca: skor urgensi &ge; 5 &amp; belum ada bantuan Diterima</small>
-  </div>
-  <div class="card stat" style="border-left:4px solid #ea580c">
-    <b style="color:#ea580c">{{ wilayah_perlu_dibantu_count or 0 }}</b>
-    <span>Wilayah Perlu Dibantu</span>
-  </div>
-  <div class="card stat" style="border-left:4px solid var(--teal)">
-    <b style="color:var(--teal)">{{ my_active_plans_count or 0 }}</b>
-    <span>Rencana Aktif {{ 'Saya' if user_role == 'organisasi' else 'Lembaga' }}</span>
-  </div>
+<div class="grid3" style="grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px">
+  <div class="card stat"><b>{{ ws.total_rumah }}</b><span>Rumah terdampak</span></div>
+  <a class="card stat" href="/bantuan?tab=wilayah&status_wilayah=perlu_dibantu" style="border-left:4px solid #ea580c;text-decoration:none;color:inherit"><b style="color:#ea580c">{{ ws.n_perlu_dibantu }}</b><span>Wilayah belum dibantu (klik untuk lihat)</span></a>
+  <div class="card stat" style="border-left:4px solid #b91c1c" title="Rumah dengan skor urgensi 5 atau lebih dan belum ada bantuan berstatus Diterima"><b style="color:#b91c1c">{{ ws.mendesak }}</b><span>Rumah mendesak belum dibantu</span></div>
+  <div class="card stat" style="border-left:4px solid var(--teal)"><b style="color:var(--teal)">{{ my_active_plans_count or 0 }}</b><span>Rencana aktif {{ 'saya' if user_role == 'organisasi' else 'lembaga' }}</span></div>
 </div>
 
-<!-- Tab Navigasi -->
-<div class="tabs">
-  <a class="btn {{ '' if tab != 'rencana_saya' else 'sec' }}" href="/bantuan?tab=wilayah">Daftar Wilayah Terdampak ({{ wilayah_list|length }})</a>
-  <a class="btn {{ '' if tab == 'rencana_saya' else 'sec' }}" href="/bantuan?tab=rencana_saya">{{ 'Rencana Saya' if user_role == 'organisasi' else 'Daftar Rencana Lembaga' }} ({{ my_plans|length }})</a>
+<div class="subtabs">
+  <a class="{{ '' if tab == 'rencana_saya' else 'on' }}" href="/bantuan?tab=wilayah">Wilayah Terdampak</a>
+  <a class="{{ 'on' if tab == 'rencana_saya' }}" href="/bantuan?tab=rencana_saya">{{ 'Rencana Saya' if user_role == 'organisasi' else 'Rencana Lembaga' }} <span class="n">{{ my_plans|length }}</span></a>
+  <a href="/ringkasan">Ringkasan AI</a>
 </div>
 
 {% if tab == 'rencana_saya' %}
@@ -118,49 +104,13 @@
 </div>
 
 {% else %}
-<!-- Filter Wilayah -->
-<form class="card" method="get" action="/bantuan" style="padding:12px 16px">
-  <input type="hidden" name="tab" value="wilayah">
-  <div class="grid3" style="grid-template-columns:1fr 1fr 1fr auto;gap:10px;align-items:end">
-    <div>
-      <label style="margin-top:0">Filter Kebutuhan / Jenis</label>
-      <select name="jenis">
-        <option value="">Semua Kebutuhan</option>
-        {% for k, lbl in jenis_options.items() %}
-        <option value="{{ k }}" {% if f_jenis == k %}selected{% endif %}>{{ lbl }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div>
-      <label style="margin-top:0">Filter Kecamatan</label>
-      <select name="kecamatan">
-        <option value="">Semua Kecamatan</option>
-        {% for kec in kecamatan_options %}
-        <option value="{{ kec|lower }}" {% if f_kec == kec|lower %}selected{% endif %}>{{ kec }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div>
-      <label style="margin-top:0">Status Wilayah</label>
-      <select name="status_wilayah">
-        <option value="">Semua Status</option>
-        <option value="perlu_dibantu" {% if f_status == 'perlu_dibantu' %}selected{% endif %}>Perlu dibantu</option>
-        <option value="sebagian" {% if f_status == 'sebagian' %}selected{% endif %}>Sebagian</option>
-        <option value="sudah_terpenuhi" {% if f_status == 'sudah_terpenuhi' %}selected{% endif %}>Sudah terpenuhi</option>
-      </select>
-    </div>
-    <div style="display:flex;gap:6px">
-      <button class="btn" style="padding:9px 14px">Terapkan</button>
-      <a class="btn sec" style="padding:9px 12px" href="/bantuan">Reset</a>
-    </div>
-  </div>
-</form>
+{% set filter_action = '/bantuan' %}{% set filter_tab = 'wilayah' %}{% include '_wilayah_filter.html' %}
 
 <!-- Tabel Wilayah Agregat -->
 <div class="card">
   <div style="margin-bottom:10px">
     <h3 style="margin:0">Prioritas Kebutuhan Wilayah (Data Agregat)</h3>
-    <small style="color:var(--mute)">Diurutkan dari wilayah paling mendesak dan belum menerima bantuan terkonfirmasi. Hanya bantuan berstatus <b>Diterima</b> yang dihitung sudah dibantu.</small>
+    <small style="color:var(--mute)">Paling mendesak di atas. Hanya bantuan berstatus <b>Diterima</b> yang dihitung sudah dibantu.</small>
   </div>
 
   <table>

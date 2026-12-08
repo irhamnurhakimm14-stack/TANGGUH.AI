@@ -926,6 +926,24 @@ def update_report_photo_ai(photo_id: int, ai_label: str | None, ai_confidence: f
         )
 
 
+def update_report_ai_result(
+    report_id: str,
+    ai_label: str | None,
+    ai_confidence: float | None,
+    ai_model: str | None = None,
+    ai_note: str | None = None,
+) -> bool:
+    """Simpan rekomendasi AI ke laporan tanpa mengubah keputusan/verifikasi manusia."""
+    with connect() as con:
+        cur = con.execute(
+            """UPDATE reports
+               SET kerusakan_ai=?, ai_confidence=?, ai_model=?, ai_note=?
+               WHERE id=?""",
+            (ai_label, ai_confidence, ai_model, ai_note, report_id),
+        )
+        return cur.rowcount > 0
+
+
 def sync_primary_photo(report_id: str):
     """Rapikan urutan foto (1..N) dan sinkronkan kolom reports.foto ke foto urutan 1."""
     with connect() as con:

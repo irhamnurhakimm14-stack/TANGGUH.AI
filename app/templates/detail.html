@@ -318,10 +318,17 @@
       <div style="margin-top:6px"><span class="chip amber">Hasil AI antar foto tidak konsisten &mdash; periksa manual</span></div>
       {% endfor %}
       {% else %}
-      <p style="margin:6px 0;color:var(--mute)">Belum ada rekomendasi AI (model belum dipasang atau tidak ada foto). Tentukan manual.</p>
+      <p style="margin:6px 0;color:var(--mute)">{{ r.ai_note or 'Belum ada rekomendasi AI. Foto tetap dapat diperiksa manual.' }}</p>
+      {% endif %}
+      {% if r.ai_model %}<small style="display:block;margin-top:6px;color:var(--mute)">Model: {{ r.ai_model }}</small>{% endif %}
+      {% if r.ai_note and r.kerusakan_ai %}<p style="font-size:11px;line-height:1.45;color:var(--mute)">{{ r.ai_note }}</p>{% endif %}
+      {% if user_role in ('admin', 'petugas') and r.photos %}
+      <form method="post" action="{{ url_for('reanalyze_report_ai', rid=r.id) }}" style="margin-top:10px">
+        <button class="btn sec" type="submit">Analisis ulang dengan Gemini Vision</button>
+      </form>
       {% endif %}
       <div style="margin-top:8px;font-size:11px;color:var(--mute);line-height:1.4">
-        * Model AI dilatih dengan 2 kelas (Rusak Ringan vs Rusak Sedang/Berat). Verifikator manusia menentukan kategori spesifik akhir (Ringan, Sedang, atau Berat), serta Hanyut/Hilang.
+        * Gemini Vision menggunakan severity MEDIC sebagai referensi visual. MEDIC mild dipetakan secara perkiraan ke Rusak Sedang dan severe ke Rusak Berat; little_or_none tidak otomatis menjadi Rusak Ringan. Verifikator manusia tetap menentukan kategori akhir, termasuk Hanyut/Hilang.
       </div>
     </div>
 

@@ -230,6 +230,8 @@ def init_db():
         # Migrasi kolom tambahan pada tabel reports jika database sudah ada sebelumnya
         cols = [c[1] for c in con.execute("PRAGMA table_info(reports)").fetchall()]
         extra_cols = [
+            ("ai_model", "TEXT"),
+            ("ai_note", "TEXT"),
             ("catatan_petugas", "TEXT"),
             ("petugas_nama", "TEXT"),
             ("status_pemeriksaan", "TEXT DEFAULT 'menunggu_pemeriksaan'"),

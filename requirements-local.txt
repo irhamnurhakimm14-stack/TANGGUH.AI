@@ -1,11 +1,12 @@
+# Untuk laptop / Colab: menjalankan penuh (model CLIP, impor data, training, pytest).
 -r requirements.txt
-pandas>=2
+pandas>=2.0
 openpyxl>=3.1
-xlrd>=2
-pdfplumber>=0.11
+xlrd>=2.0          # baca file .xls
+pdfplumber>=0.11   # ekstrak foto + label dari PDF
 scikit-learn>=1.4
-pytest>=8
-torch>=2
+pytest>=8.0
+torch>=2.0
 torchvision>=0.15
 transformers>=4.40
 joblib>=1.3

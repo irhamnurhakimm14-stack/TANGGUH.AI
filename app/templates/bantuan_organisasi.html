@@ -1,0 +1,234 @@
+{% extends "base.html" %}
+{% block title %}Pemantauan Bantuan Wilayah - Organisasi TANGGUH.AI{% endblock %}
+{% block body %}
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+  <div>
+    <h1 style="margin:0 0 4px">Pemantauan Bantuan &amp; Koordinasi Lembaga</h1>
+    <p class="sub" style="margin:0">Data agregat per wilayah (tanpa data pribadi warga) untuk merencanakan bantuan secara tepat sasaran dan menghindari tumpang tindih.</p>
+  </div>
+  <div style="display:flex;gap:8px">
+    {% if user_role == 'organisasi' %}
+    <a class="btn" href="/bantuan/rencana">+ Buat Rencana Bantuan</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Kartu Ringkasan Agregat -->
+<div class="grid3" style="grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px">
+  <div class="card stat">
+    <b>{{ summary.total_laporan or 0 }}</b>
+    <span>Total Rumah Terdata</span>
+  </div>
+  <div class="card stat" style="border-left:4px solid #b91c1c" title="Cara membaca: rumah dengan skor urgensi >= 5 yang belum memiliki bantuan berstatus Diterima">
+    <b style="color:#b91c1c">{{ summary.lokasi_kebutuhan_mendesak_belum_terpenuhi or 0 }}</b>
+    <span>Mendesak Belum Terpenuhi</span>
+    <small style="display:block;font-size:10px;color:var(--mute);margin-top:2px">Cara membaca: skor urgensi &ge; 5 &amp; belum ada bantuan Diterima</small>
+  </div>
+  <div class="card stat" style="border-left:4px solid #ea580c">
+    <b style="color:#ea580c">{{ wilayah_perlu_dibantu_count or 0 }}</b>
+    <span>Wilayah Perlu Dibantu</span>
+  </div>
+  <div class="card stat" style="border-left:4px solid var(--teal)">
+    <b style="color:var(--teal)">{{ my_active_plans_count or 0 }}</b>
+    <span>Rencana Aktif {{ 'Saya' if user_role == 'organisasi' else 'Lembaga' }}</span>
+  </div>
+</div>
+
+<!-- Tab Navigasi -->
+<div class="tabs">
+  <a class="btn {{ '' if tab != 'rencana_saya' else 'sec' }}" href="/bantuan?tab=wilayah">Daftar Wilayah Terdampak ({{ wilayah_list|length }})</a>
+  <a class="btn {{ '' if tab == 'rencana_saya' else 'sec' }}" href="/bantuan?tab=rencana_saya">{{ 'Rencana Saya' if user_role == 'organisasi' else 'Daftar Rencana Lembaga' }} ({{ my_plans|length }})</a>
+</div>
+
+{% if tab == 'rencana_saya' %}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+    <div>
+      <h3 style="margin:0">{{ 'Rencana Komitmen Bantuan Saya' if user_role == 'organisasi' else 'Rencana Komitmen Bantuan' }}</h3>
+      <small style="color:var(--mute)">Kelola status rencana dan laporkan realisasi penyaluran bantuan (status awal Menunggu Verifikasi Admin).</small>
+    </div>
+    {% if user_role == 'organisasi' %}
+    <a class="btn" href="/bantuan/rencana">+ Rencana Baru</a>
+    {% endif %}
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Wilayah Tujuan</th>
+        <th>Jenis &amp; Perkiraan Jumlah</th>
+        <th>Tanggal Rencana</th>
+        <th>Status</th>
+        <th>Aksi</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for pl in my_plans %}
+      <tr>
+        <td>
+          <b>{{ pl.wilayah_nama }}</b> ({{ pl.wilayah_level|capitalize }})<br>
+          <small class="sub">{{ pl.kecamatan or '-' }}</small>
+        </td>
+        <td>
+          <b>{{ pl.jenis|jenis_lbl }}</b>
+          {% if pl.perkiraan_jumlah %}
+          <div style="font-size:12px">{{ pl.perkiraan_jumlah }} {{ pl.satuan or '' }}</div>
+          {% endif %}
+          {% if pl.catatan %}<small style="color:var(--mute)">{{ pl.catatan }}</small>{% endif %}
+        </td>
+        <td style="font-size:12px">{{ pl.tanggal_rencana }}</td>
+        <td>
+          <span class="pill {{ 'p-terverifikasi' if pl.status=='selesai' else ('p-ditolak' if pl.status=='dibatalkan' else ('p-diteruskan' if pl.status=='dilaksanakan' else 'p-menunggu')) }}">
+            {{ pl.status|rencana_stat }}
+          </span>
+        </td>
+        <td style="white-space:nowrap">
+          {% if user_role == 'organisasi' %}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            {% if pl.status in ('direncanakan', 'dilaksanakan') %}
+            <a class="btn" style="padding:5px 10px;font-size:12px" href="/bantuan/rencana/{{ pl.id }}/realisasi">Laporkan realisasi</a>
+            {% endif %}
+            {% if pl.status == 'direncanakan' %}
+            <form method="post" action="/bantuan/rencana/{{ pl.id }}/status" style="display:inline">
+              <input type="hidden" name="status" value="dilaksanakan">
+              <button class="btn-sm">Dilaksanakan</button>
+            </form>
+            {% endif %}
+            {% if pl.status in ('direncanakan', 'dilaksanakan') %}
+            <form method="post" action="/bantuan/rencana/{{ pl.id }}/status" style="display:inline">
+              <input type="hidden" name="status" value="selesai">
+              <button class="btn-sm" style="background:#dcfce7;color:#166534;border-color:#86efac">Selesai</button>
+            </form>
+            <form method="post" action="/bantuan/rencana/{{ pl.id }}/status" style="display:inline" onsubmit="return confirm('Batalkan rencana bantuan ini?')">
+              <input type="hidden" name="status" value="dibatalkan">
+              <button class="btn-sm danger">Batalkan</button>
+            </form>
+            {% endif %}
+          </div>
+          {% else %}
+          <span class="sub">{{ pl.org_nama or '-' }}</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--mute)">Belum ada rencana bantuan yang dibuat.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% else %}
+<!-- Filter Wilayah -->
+<form class="card" method="get" action="/bantuan" style="padding:12px 16px">
+  <input type="hidden" name="tab" value="wilayah">
+  <div class="grid3" style="grid-template-columns:1fr 1fr 1fr auto;gap:10px;align-items:end">
+    <div>
+      <label style="margin-top:0">Filter Kebutuhan / Jenis</label>
+      <select name="jenis">
+        <option value="">Semua Kebutuhan</option>
+        {% for k, lbl in jenis_options.items() %}
+        <option value="{{ k }}" {% if f_jenis == k %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label style="margin-top:0">Filter Kecamatan</label>
+      <select name="kecamatan">
+        <option value="">Semua Kecamatan</option>
+        {% for kec in kecamatan_options %}
+        <option value="{{ kec|lower }}" {% if f_kec == kec|lower %}selected{% endif %}>{{ kec }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label style="margin-top:0">Status Wilayah</label>
+      <select name="status_wilayah">
+        <option value="">Semua Status</option>
+        <option value="perlu_dibantu" {% if f_status == 'perlu_dibantu' %}selected{% endif %}>Perlu dibantu</option>
+        <option value="sebagian" {% if f_status == 'sebagian' %}selected{% endif %}>Sebagian</option>
+        <option value="sudah_terpenuhi" {% if f_status == 'sudah_terpenuhi' %}selected{% endif %}>Sudah terpenuhi</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button class="btn" style="padding:9px 14px">Terapkan</button>
+      <a class="btn sec" style="padding:9px 12px" href="/bantuan">Reset</a>
+    </div>
+  </div>
+</form>
+
+<!-- Tabel Wilayah Agregat -->
+<div class="card">
+  <div style="margin-bottom:10px">
+    <h3 style="margin:0">Prioritas Kebutuhan Wilayah (Data Agregat)</h3>
+    <small style="color:var(--mute)">Diurutkan dari wilayah paling mendesak dan belum menerima bantuan terkonfirmasi. Hanya bantuan berstatus <b>Diterima</b> yang dihitung sudah dibantu.</small>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Wilayah (Nagari/Desa &amp; Kec)</th>
+        <th>Rumah Terdampak</th>
+        <th>Belum Dibantu (Terkonfirmasi)</th>
+        <th>Mendesak Belum Dibantu</th>
+        <th>Rata-rata Urgensi</th>
+        <th>Status Wilayah</th>
+        <th>Kebutuhan Dominan</th>
+        <th>Rencana Lembaga Lain</th>
+        <th>Aksi</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for w in wilayah_list %}
+      <tr>
+        <td>
+          <b>{{ w.desa }}</b><br>
+          <small class="sub">{{ w.kecamatan }}</small>
+        </td>
+        <td><b>{{ w.total_rumah }}</b> rumah</td>
+        <td><b>{{ w.belum_ada_bantuan_terkonfirmasi }}</b> rumah</td>
+        <td>
+          {% if w.mendesak_belum_dibantu > 0 %}
+          <span style="color:#b91c1c;font-weight:700">{{ w.mendesak_belum_dibantu }} rumah</span>
+          {% else %}
+          <span style="color:var(--mute)">0</span>
+          {% endif %}
+        </td>
+        <td>
+          <b>{{ w.avg_skor }}</b>/10
+          <span class="chip {{ w.badge_class }}" style="font-size:11px">{{ w.kategori_urgensi }}</span>
+        </td>
+        <td>
+          <span class="chip {{ w.status_wilayah_badge }}">{{ w.status_wilayah_label }}</span>
+        </td>
+        <td style="font-size:12px">{{ w.top_needs }}</td>
+        <td style="font-size:12px">
+          {% if w.active_plans %}
+            {% for ap in w.active_plans %}
+            <div style="margin-bottom:4px;padding:3px 6px;background:#f8fbfa;border:1px solid var(--line);border-radius:6px">
+              <b>{{ ap.org_nama or ('Org #' ~ ap.org_id) }}</b><br>
+              <span>{{ ap.jenis|jenis_lbl }}</span> &middot; <small>{{ ap.tanggal_rencana }}</small>
+            </div>
+            {% endfor %}
+          {% else %}
+            <span style="color:var(--mute)">-</span>
+          {% endif %}
+        </td>
+        <td style="white-space:nowrap">
+          {% if user_role == 'organisasi' %}
+          <a class="btn" style="padding:6px 10px;font-size:12px"
+             href="/bantuan/rencana?wilayah_level=nagari&wilayah_nama={{ w.desa|urlencode }}&kecamatan={{ w.kecamatan|urlencode }}">
+            Rencanakan bantuan
+          </a>
+          {% else %}
+          <span class="sub">-</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" style="text-align:center;padding:24px;color:var(--mute)">Belum ada data wilayah yang sesuai filter.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

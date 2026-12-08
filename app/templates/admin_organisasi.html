@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Kelola Organisasi - Admin TANGGUH.AI{% endblock %}
+{% block body %}
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+  <div>
+    <h1 style="margin:0 0 4px">Kelola Akun Organisasi</h1>
+    <p class="sub" style="margin:0">Pembuatan, aktivasi/nonaktivasi, dan reset kata sandi akun NGO, relawan, swasta, atau lembaga donatur.</p>
+  </div>
+  <div style="display:flex;gap:8px">
+    <a class="btn sec" href="/admin/dashboard">&larr; Dashboard Admin</a>
+    <a class="btn sec" href="/admin/pemantauan-bantuan">Pemantauan Bantuan</a>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3 style="margin-top:0">Daftar Organisasi Terdaftar ({{ orgs|length }})</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Nama Lembaga &amp; Username</th>
+          <th>Tipe &amp; Kontak</th>
+          <th>Status</th>
+          <th>Kelola Akun</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in orgs %}
+        <tr>
+          <td>
+            <b>{{ o.nama_lengkap or o.username }}</b><br>
+            <small class="sub"><code>{{ o.username }}</code></small>
+          </td>
+          <td style="font-size:12px">
+            <span class="chip blue">{{ (o.org_type or 'lembaga_ngo')|sumber_lbl }}</span>
+            {% if o.org_contact %}
+            <div style="margin-top:4px;color:var(--mute)">Kontak: {{ o.org_contact }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if o.is_active is none or o.is_active == 1 %}
+            <span class="pill p-terverifikasi">Aktif</span>
+            {% else %}
+            <span class="pill p-ditolak">Nonaktif</span>
+            {% endif %}
+          </td>
+          <td>
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <form method="post" action="/admin/organisasi/{{ o.id }}/toggle" style="display:inline">
+                {% if o.is_active is none or o.is_active == 1 %}
+                <button class="btn-sm danger" onclick="return confirm('Nonaktifkan akun {{ o.username }}?')">Nonaktifkan</button>
+                {% else %}
+                <button class="btn-sm" style="background:#dcfce7;color:#166534;border-color:#86efac">Aktifkan Kembali</button>
+                {% endif %}
+              </form>
+              <form method="post" action="/admin/organisasi/{{ o.id }}/reset-sandi" style="display:flex;gap:4px">
+                <input type="password" name="new_password" placeholder="Sandi baru (min 6)" minlength="6" required style="padding:4px 6px;font-size:12px;width:130px">
+                <button class="btn-sm">Reset Sandi</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" style="text-align:center;padding:24px;color:var(--mute)">Belum ada akun organisasi yang dibuat.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <form class="card" method="post" action="/admin/organisasi/buat">
+    <h3 style="margin-top:0">Buat Akun Organisasi Baru</h3>
+    <p class="sub" style="margin-bottom:10px">Akun organisasi hanya dapat dibuat oleh Administrator (tidak ada pendaftaran mandiri).</p>
+
+    <label>Nama Lembaga / Organisasi *</label>
+    <input name="nama_lembaga" required placeholder="Contoh: PMI Cabang Solok">
+
+    <label>Tipe Organisasi *</label>
+    <select name="org_type" required>
+      {% for t in org_types %}
+      <option value="{{ t }}">{{ sumber_labels.get(t, t) }}</option>
+      {% endfor %}
+    </select>
+
+    <label>Kontak Lembaga (Telp / WA / Email)</label>
+    <input name="org_contact" placeholder="0812-xxxx-xxxx / email@lembaga.org">
+
+    <label>Username Login *</label>
+    <input name="username" required placeholder="tanpa spasi, huruf kecil">
+
+    <label>Kata Sandi Awal * (min. 6 karakter)</label>
+    <input type="password" name="password" minlength="6" required placeholder="Minimal 6 karakter">
+
+    <div style="margin-top:16px">
+      <button class="btn" style="width:100%">Buat Akun Organisasi</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

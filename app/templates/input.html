@@ -6,6 +6,7 @@
 <div class="grid2">
 <form id="lapform" class="card" method="post" enctype="multipart/form-data" data-draft="{{ f.draft_id or 'baru' }}">
 <input type="hidden" name="draft_id" value="{{ f.draft_id }}">
+{% if demo_mode %}<input type="hidden" name="demo_photo" value=""><div class="disc"><label><input type="checkbox" name="demo_consent" required style="width:auto"> Saya hanya memakai identitas, lokasi, deskripsi dan foto fiktif untuk simulasi. Foto disimpan di browser ini, tidak di server.</label></div>{% endif %}
 {% if f.draft_id %}<div class="disc">Melanjutkan draft <b>{{ f.draft_id }}</b>.</div>{% endif %}
 
 <label>Nama Pemilik / Pelapor *</label>
@@ -59,7 +60,7 @@
   <label>Koordinat GPS (Opsional)</label>
   <div style="display:flex;gap:6px">
     <input id="koordinatInput" name="koordinat" value="{{ f.koordinat or '' }}" placeholder="-6.2088 106.8456 atau 0.95393 S 100.62134 E">
-    <button type="button" class="btn sec" style="padding:6px 12px;font-size:12px;white-space:nowrap" onclick="getGPSLocation()">Lokasi Perangkat</button>
+    <button type="button" class="btn sec" style="padding:6px 12px;font-size:12px;white-space:nowrap" onclick="getGPSLocation()" {% if demo_mode %}disabled title="GPS nyata dinonaktifkan pada demo"{% endif %}>Lokasi Perangkat</button>
   </div>
   <small id="gpsStatus" style="color:var(--mute);font-size:11px;display:block;margin-top:2px"></small>
 </div>
@@ -194,11 +195,50 @@
   </div>
 </div>
 
-<label>Foto Kerusakan Bangunan *</label>
-{% if f.foto %}
-<p class="note-auto">Foto tersimpan di draft: <img src="/foto/{{ f.foto }}" alt="" style="height:60px;vertical-align:middle;border-radius:6px;border:1px solid var(--line)"> (pilih file baru bila ingin mengganti)</p>
-{% endif %}
-<input type="file" name="foto" accept="image/*" {% if not f.foto %}required{% endif %}>
+<div style="margin-top:16px;padding-top:12px;border-top:1px dashed var(--line)">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+    <label for="fotoInput" style="margin:0">Foto Kerusakan Bangunan * (Min. 1, Maks. 4 foto)</label>
+    {% set saved_photos = f.photos if f.photos is defined and f.photos else [] %}
+    <span id="photo-counter" class="chip blue" data-existing="{{ saved_photos|length }}">{{ saved_photos|length }}/4 foto</span>
+  </div>
+
+  {% if saved_photos %}
+  <div style="margin-top:8px;background:#f8fbfa;border:1px solid var(--line);border-radius:8px;padding:10px">
+    <small style="display:block;color:var(--mute);margin-bottom:8px">
+      Foto tersimpan di draft (unggah baru akan <b>ditambahkan</b>, bukan menimpa foto lama):
+    </small>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px">
+      {% for p in saved_photos %}
+      <div style="background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px;text-align:center">
+        <a href="/foto/{{ p.filename }}" target="_blank" style="display:block">
+          <img src="/foto/{{ p.filename }}" alt="Foto draft {{ p.urutan }}" style="width:100%;height:88px;object-fit:cover;border-radius:6px">
+        </a>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:4px">
+          <small style="font-size:11px;color:var(--mute)">#{{ p.urutan }}{% if p.urutan == 1 %} (Utama){% endif %}</small>
+          {% if f.draft_id and p.id %}
+          <button type="submit"
+                  class="btn-sm danger"
+                  formaction="/draft/{{ f.draft_id }}/foto/{{ p.id }}/hapus"
+                  formmethod="post"
+                  formnovalidate
+                  onclick="return confirm('Hapus foto #{{ p.urutan }} dari draft ini?')">Hapus</button>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% elif f.foto %}
+  <p class="note-auto">Foto tersimpan di draft: <img src="/foto/{{ f.foto }}" alt="" style="height:60px;vertical-align:middle;border-radius:6px;border:1px solid var(--line)"></p>
+  {% endif %}
+
+  <input id="fotoInput" type="file" name="foto" accept="image/jpeg,image/png,image/webp,image/*" multiple style="margin-top:8px" {% if not saved_photos and not f.foto %}required{% endif %}>
+  <small id="photo-compress-note" style="color:var(--mute);font-size:11px;display:block;margin-top:4px">
+    Format JPG, PNG, atau WebP (maks. 5 MB per foto, maks. 4 foto). Foto akan dikompresi otomatis di perangkat sebelum dikirim.
+  </small>
+  <div id="photo-limit-warn" class="iss error" style="display:none;margin-top:6px"></div>
+  <div id="photo-preview-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:8px"></div>
+</div>
 
 <div style="margin-top:14px;background:#f8fafc;padding:10px;border-radius:6px;border:1px solid var(--line)">
   <label style="font-weight:400;margin:0;font-size:12px;line-height:1.5">
@@ -222,9 +262,7 @@
     <li><b>Perlindungan Duplikasi:</b> Laporan yang dicurigai duplikat <b>tidak ditolak otomatis</b>; petugas dan admin akan memeriksa fakta sebelum penetapan.</li>
     <li><b>Keamanan Data Pribadi:</b> NIK dan identitas sensitif disensor di ruang publik dan tidak dikirimkan ke model AI umum.</li>
   </ul>
-  <div class="disc">
-    <b>Penyimpanan Draft:</b> Tombol <i>Simpan sebagai draft</i> menyimpan data di server tanpa validasi kelengkapan, sehingga dapat dilanjutkan sewaktu-waktu.
-  </div>
+  <div class="disc"><b>Penyimpanan Draft:</b> {% if demo_mode %}Laporan simulasi tersimpan dalam browser ini (maksimal 4 laporan tambahan), bukan database bersama.{% else %}Draft tersimpan di server dan dapat dilanjutkan.{% endif %}</div>
 </div>
 </div>
 
@@ -286,6 +324,7 @@ function hapusBarisBantuan(btn) {
 
 (function(){
   var form=document.getElementById('lapform'), note=document.getElementById('autosave-note'), off=document.getElementById('offline');
+  var DEMO={{ 'true' if demo_mode else 'false' }};
   var KEY='tangguh_draf_'+(form.dataset.draft||'baru');
   var N=['nama','nik','no_kk','provinsi','kabupaten','kecamatan','desa','dusun','rt_rw','koordinat','deskripsi','deskripsi_kebutuhan'];
 
@@ -318,6 +357,7 @@ function hapusBarisBantuan(btn) {
   }
 
   function save(){
+    if(DEMO)return;
     try{
       var d = {t: Date.now()};
       N.forEach(function(n){ if(form.elements[n]) d[n]=form.elements[n].value });
@@ -335,7 +375,7 @@ function hapusBarisBantuan(btn) {
   }
 
   try{
-    var d=JSON.parse(localStorage.getItem(KEY)||'null');
+    var d=DEMO?null:JSON.parse(localStorage.getItem(KEY)||'null');
     if(d && N.every(function(n){return !form.elements[n]||!form.elements[n].value})){
       N.forEach(function(n){ if(d[n]&&form.elements[n]) form.elements[n].value=d[n] });
       if(d.status_bantuan){
@@ -367,7 +407,231 @@ function hapusBarisBantuan(btn) {
   form.addEventListener('input', save);
   form.addEventListener('change', save);
   function net(){off.style.display=navigator.onLine?'none':'block'} window.addEventListener('online',net);window.addEventListener('offline',net);net();
-  form.addEventListener('submit',function(e){if(!navigator.onLine){e.preventDefault();save();alert('Sedang offline. Isian aman di perangkat ini. Kirim lagi setelah sinyal kembali.')}});
+  if (DEMO) {
+    var prepared=false, busy=false;
+    var photo=form.elements.foto;
+    async function compressDemo(file){
+      if(!/^image\/(jpeg|png|webp)$/.test(file.type))throw Error('Gunakan foto JPG, PNG, atau WebP.');
+      var url=URL.createObjectURL(file);
+      try{
+        var img=new Image();
+        await new Promise(function(resolve,reject){img.onload=resolve;img.onerror=function(){reject(Error('Foto tidak dapat dibaca.'))};img.src=url});
+        if(!img.naturalWidth||!img.naturalHeight)throw Error('Foto tidak valid.');
+        var scale=Math.min(1,1400/Math.max(img.naturalWidth,img.naturalHeight));
+        var canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+        var ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
+        var blob;
+        for(var quality of [.8,.65,.5,.35,.2]){
+          blob=await new Promise(function(resolve){canvas.toBlob(resolve,'image/jpeg',quality)});
+          if(blob&&blob.size<=240000)return blob;
+        }
+        throw Error('Foto masih terlalu besar setelah kompresi. Pilih foto yang lebih kecil.');
+      }finally{URL.revokeObjectURL(url)}
+    }
+    function dataURL(blob){return new Promise(function(resolve,reject){var r=new FileReader();r.onload=function(){resolve(r.result)};r.onerror=reject;r.readAsDataURL(blob)})}
+    form.addEventListener('submit',async function(e){
+      if(prepared)return;
+      e.preventDefault();
+      if(busy)return;
+      if(!navigator.onLine){save();alert('Sedang offline. Kirim ulang setelah sinyal kembali.');return}
+      if(!form.elements.demo_consent.checked){alert('Centang konfirmasi data fiktif dahulu.');return}
+      busy=true;
+      var submitter=e.submitter||form.querySelector('button[name="aksi"][value="kirim"]');
+      try{
+        if(photo.files.length){
+          note.textContent='Memproses dan memperkecil foto...';
+          var blob=await compressDemo(photo.files[0]);
+          var hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))).map(function(x){return x.toString(16).padStart(2,'0')}).join('');
+          var name='demo-'+hash+'.jpg';
+          localStorage.setItem('tangguh_photo_'+name,await dataURL(blob));
+          form.elements.demo_photo.value=name;
+          photo.disabled=true;
+        }
+        prepared=true;
+        form.requestSubmit(submitter);
+      }catch(err){prepared=false;photo.disabled=false;note.textContent='Gagal menyiapkan foto: '+err.message;alert(note.textContent)}
+      finally{busy=false}
+    });
+  } else {
+    form.addEventListener('submit',function(e){if(!navigator.onLine){e.preventDefault();save();alert('Sedang offline. Isian aman di perangkat ini. Kirim lagi setelah sinyal kembali.')}});
+  }
+})();
+
+(function(){
+  var MAX_PHOTOS = 4;
+  var MAX_LONG_SIDE = 1280;
+  var JPEG_QUALITY = 0.8;
+  var input = document.getElementById('fotoInput');
+  var counter = document.getElementById('photo-counter');
+  var preview = document.getElementById('photo-preview-grid');
+  var warnBox = document.getElementById('photo-limit-warn');
+  var compressNote = document.getElementById('photo-compress-note');
+  var form = document.getElementById('lapform');
+  if (!input || !counter || !preview) return;
+
+  var existingCount = parseInt(counter.dataset.existing || '0', 10) || 0;
+  var isCompressing = false;
+  var pendingSubmitter = null;
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function updateCounterAndPreview(files) {
+    var total = existingCount + files.length;
+    counter.textContent = total + '/' + MAX_PHOTOS + ' foto';
+    if (total > MAX_PHOTOS) {
+      counter.className = 'chip red';
+      warnBox.style.display = 'block';
+      warnBox.textContent = 'Total foto melebihi batas maksimal ' + MAX_PHOTOS + ' foto (' + total + '/' + MAX_PHOTOS + '). Hapus sebagian foto sebelum mengirim.';
+    } else {
+      counter.className = 'chip blue';
+      warnBox.style.display = 'none';
+      warnBox.textContent = '';
+    }
+
+    preview.innerHTML = '';
+    Array.prototype.forEach.call(files, function(file, idx) {
+      var card = document.createElement('div');
+      card.style.cssText = 'background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px;text-align:center';
+
+      var img = document.createElement('img');
+      img.style.cssText = 'width:100%;height:84px;object-fit:cover;border-radius:6px;background:#f1f5f9';
+      img.alt = file.name;
+      if (file.type && file.type.indexOf('image/') === 0) {
+        var url = URL.createObjectURL(file);
+        img.src = url;
+        img.onload = function(){ URL.revokeObjectURL(url); };
+      }
+
+      var meta = document.createElement('div');
+      meta.style.cssText = 'font-size:11px;color:var(--mute);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      meta.title = file.name;
+      meta.textContent = file.name + ' (' + formatSize(file.size) + ')';
+
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-sm danger';
+      btn.style.marginTop = '4px';
+      btn.textContent = 'Batal';
+      btn.onclick = function() {
+        try {
+          var dt = new DataTransfer();
+          Array.prototype.forEach.call(input.files, function(f, i) {
+            if (i !== idx) dt.items.add(f);
+          });
+          input.files = dt.files;
+          updateCounterAndPreview(input.files);
+        } catch (err) {}
+      };
+
+      card.appendChild(img);
+      card.appendChild(meta);
+      card.appendChild(btn);
+      preview.appendChild(card);
+    });
+  }
+
+  function compressOneFile(file) {
+    return new Promise(function(resolve) {
+      if (!file || !file.type || file.type.indexOf('image/') !== 0) {
+        resolve(file);
+        return;
+      }
+      var readerUrl = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function() {
+        URL.revokeObjectURL(readerUrl);
+        try {
+          var w = img.naturalWidth || img.width;
+          var h = img.naturalHeight || img.height;
+          if (!w || !h) { resolve(file); return; }
+
+          var scale = Math.min(1, MAX_LONG_SIDE / Math.max(w, h));
+          var tw = Math.max(1, Math.round(w * scale));
+          var th = Math.max(1, Math.round(h * scale));
+
+          var canvas = document.createElement('canvas');
+          canvas.width = tw;
+          canvas.height = th;
+          var ctx = canvas.getContext('2d');
+          if (!ctx) { resolve(file); return; }
+          ctx.drawImage(img, 0, 0, tw, th);
+
+          canvas.toBlob(function(blob) {
+            if (!blob) { resolve(file); return; }
+            // Pertahankan file asli jika hasil kompresi tidak lebih kecil & tidak perlu resize
+            if (scale === 1 && blob.size >= file.size) {
+              resolve(file);
+              return;
+            }
+            var baseName = file.name.replace(/\.[^.]+$/, '') || 'foto';
+            try {
+              var compressed = new File([blob], baseName + '.jpg', {
+                type: 'image/jpeg',
+                lastModified: file.lastModified || Date.now()
+              });
+              resolve(compressed);
+            } catch (e) {
+              resolve(file);
+            }
+          }, 'image/jpeg', JPEG_QUALITY);
+        } catch (err) {
+          resolve(file);
+        }
+      };
+      img.onerror = function() {
+        URL.revokeObjectURL(readerUrl);
+        resolve(file); // Kirim file asli agar divalidasi & ditolak oleh server
+      };
+      img.src = readerUrl;
+    });
+  }
+
+  input.addEventListener('change', function() {
+    var origFiles = Array.prototype.slice.call(input.files || []);
+    updateCounterAndPreview(origFiles);
+    if (!origFiles.length) return;
+
+    isCompressing = true;
+    compressNote.textContent = 'Mengompresi ' + origFiles.length + ' foto di perangkat...';
+
+    Promise.all(origFiles.map(compressOneFile)).then(function(processed) {
+      try {
+        var dt = new DataTransfer();
+        processed.forEach(function(f) { dt.items.add(f); });
+        input.files = dt.files;
+      } catch (err) {}
+      isCompressing = false;
+      compressNote.textContent = 'Format JPG, PNG, atau WebP (maks. 5 MB per foto, maks. 4 foto). Kompresi otomatis aktif.';
+      updateCounterAndPreview(input.files);
+
+      if (pendingSubmitter && form) {
+        var sub = pendingSubmitter;
+        pendingSubmitter = null;
+        if (typeof form.requestSubmit === 'function') {
+          form.requestSubmit(sub);
+        } else {
+          form.submit();
+        }
+      }
+    }).catch(function() {
+      isCompressing = false;
+      compressNote.textContent = 'Format JPG, PNG, atau WebP (maks. 5 MB per foto, maks. 4 foto).';
+    });
+  });
+
+  if (form) {
+    form.addEventListener('submit', function(e) {
+      if (isCompressing) {
+        e.preventDefault();
+        pendingSubmitter = e.submitter || null;
+      }
+    });
+  }
 })();
 </script>
 {% endblock %}

@@ -417,16 +417,18 @@ def test_rejected_and_duplicate_excluded_from_damage_stats_and_llm(auth_client):
     assert facts["per_kategori"]["sedang"] == 0
     assert facts["per_kategori"]["ringan"] == 0
 
-    # Laporan ditolak dan duplikat TIDAK boleh ada dalam daftar item terverifikasi
-    item_ids = [item["id"] for item in facts["items"]]
-    assert "TG-001" in item_ids
-    assert "TG-002" not in item_ids
-    assert "TG-003" not in item_ids
+    # Laporan ditolak (Koto Baru) dan duplikat (Selayo ke-2) TIDAK boleh masuk fakta terverifikasi
+    assert facts["total_terverifikasi"] == 1
+    assert facts["wilayah_terbanyak"]["jumlah"] == 1
+    assert not any("Koto Baru" in k for k in facts["per_desa"])
 
     # Privasi: LLM facts TIDAK boleh memuat NIK atau nama pribadi warga
-    for item in facts["items"]:
-        assert "nik" not in item
-        assert "nama" not in item
+    import json as _json
+    serialized = _json.dumps(facts)
+    assert "items" not in facts
+    assert "1302131409500001" not in serialized
+    assert "Pak Sutan" not in serialized
+    assert "Warga B" not in serialized
 
 
 def test_status_consistency_across_dashboards_and_tabs(auth_client):

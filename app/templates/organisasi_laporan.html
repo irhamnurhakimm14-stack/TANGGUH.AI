@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Laporan Saya - Organisasi TANGGUH.AI{% endblock %}
+{% block body %}
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+  <div>
+    <h1 style="margin:0 0 4px">Laporan yang Dikirim Lembaga Saya</h1>
+    <p class="sub" style="margin:0">Daftar laporan kerusakan yang diinput oleh akun organisasi Anda. Laporan warga lain tidak ditampilkan demi menjaga privasi.</p>
+  </div>
+  <div>
+    <a class="btn" href="/laporan/baru">+ Input Laporan Baru</a>
+  </div>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>Lokasi</th>
+        <th>Waktu</th>
+        <th>Skor Urgensi</th>
+        <th>Status</th>
+        <th>Aksi</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><b><a href="/laporan/{{ r.id }}">{{ r.id }}</a></b></td>
+        <td>{{ r|lokasi }}</td>
+        <td style="font-size:12px;color:var(--mute)">{{ r.created_at[:16]|replace('T', ' ') }}</td>
+        <td><b>{{ r.skor_urgensi or 0 }}/10</b></td>
+        <td><span class="pill p-{{ r.effective_status }}">{{ r.effective_status|stat }}</span></td>
+        <td><a class="btn sec" style="padding:5px 10px;font-size:12px" href="/laporan/{{ r.id }}">Lihat</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" style="text-align:center;padding:24px;color:var(--mute)">Anda belum mengirim laporan.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

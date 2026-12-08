@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Laporkan Realisasi Bantuan - TANGGUH.AI{% endblock %}
+{% block body %}
+<div style="margin-bottom:10px">
+  <a href="/bantuan?tab=rencana_saya" class="sub" style="text-decoration:none">&larr; Kembali ke Rencana Saya</a>
+</div>
+
+<form class="card" method="post" action="/bantuan/rencana/{{ plan.id }}/realisasi" style="max-width:640px">
+  <h1 style="margin:0 0 6px;font-size:20px">Laporkan Realisasi Bantuan (Rencana #{{ plan.id }})</h1>
+  <p class="sub">Wilayah: <b>{{ plan.wilayah_nama }}</b> ({{ plan.kecamatan or '-' }}). Catatan realisasi akan berstatus <b>Menunggu Verifikasi</b> sampai disetujui Administrator.</p>
+
+  <label>Laporan Wilayah Terkait *</label>
+  <select name="report_id" required>
+    {% for mr in matching_reps %}
+    <option value="{{ mr.id }}">{{ mr.id }} &mdash; {{ mr.wilayah }} (Urgensi {{ mr.skor_urgensi }}/10)</option>
+    {% endfor %}
+  </select>
+
+  <label>Jenis Bantuan *</label>
+  <select name="jenis_bantuan" required>
+    {% for k, lbl in jenis_options.items() %}
+    <option value="{{ k }}" {% if plan.jenis == k %}selected{% endif %}>{{ lbl }}</option>
+    {% endfor %}
+  </select>
+
+  <div class="grid2" style="grid-template-columns:1fr 1fr;gap:10px">
+    <div>
+      <label>Jumlah / Rincian Realisasi *</label>
+      <input name="jumlah" required value="{{ (plan.perkiraan_jumlah ~ ' ' ~ (plan.satuan or ''))|trim }}" placeholder="Contoh: 50 paket sembako">
+    </div>
+    <div>
+      <label>Tanggal Penyaluran *</label>
+      <input type="date" name="tanggal_diterima" required value="{{ plan.tanggal_rencana }}">
+    </div>
+  </div>
+
+  <label>Keterangan Realisasi</label>
+  <textarea name="keterangan" style="min-height:70px" placeholder="Catatan serah terima atau lokasi penyaluran...">{{ plan.catatan or '' }}</textarea>
+
+  <div style="margin-top:16px">
+    <button class="btn" style="width:100%">Kirim Laporan Realisasi Bantuan</button>
+  </div>
+</form>
+{% endblock %}

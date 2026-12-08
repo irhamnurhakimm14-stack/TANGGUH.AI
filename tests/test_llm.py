@@ -21,13 +21,13 @@ def test_template_tanpa_api_key():
 def test_angka_halusinasi_dibuang():
     f = llm.build_facts(REPORTS)
     r = llm.summarize(f, caller=lambda p: "Ada 2 rumah terdampak dan 57 korban jiwa.")
-    assert r["source"] == "template" and "57" in r["note"]
+    assert r["source"] == "template" and "57" not in r["text"] and "2 rumah" in r["text"]
 
 
 def test_jawaban_benar_diterima():
     f = llm.build_facts(REPORTS)
-    r = llm.summarize(f, caller=lambda p: "RINGKASAN UMUM: 2 rumah terverifikasi, 1 rusak berat dan 1 rusak ringan.")
-    assert r["source"] == "gemini"
+    r = llm.summarize(f, caller=lambda p: '{"order": [0]}')
+    assert r["source"] == "gemini" and "2 rumah" in r["text"]
 
 
 def test_llm_error_fallback():

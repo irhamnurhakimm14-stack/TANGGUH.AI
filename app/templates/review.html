@@ -59,7 +59,12 @@
           <small class="sub">{{ r.nik|mask_nik }}</small>
         </td>
         <td>{{ r|lokasi }}</td>
-        <td>{{ (r.kerusakan_ai|kat) if r.kerusakan_ai else '-' }}</td>
+        <td>
+          {{ (r.kerusakan_ai|kat) if r.kerusakan_ai else '-' }}
+          {% if r.photos is defined and r.photos|length > 1 %}
+          <div style="font-size:11px;color:var(--mute)">{{ r.photos|length }} foto</div>
+          {% endif %}
+        </td>
         <td>
           {% if r.status_pemeriksaan == 'diteruskan' %}
           <span class="pill p-diteruskan">Diteruskan</span>

@@ -23,6 +23,8 @@
       <button class="btn sec" style="padding:6px 10px;font-size:12px">{{ 'Buka Arsip' if r.is_archived else 'Arsipkan Laporan' }}</button>
     </form>
     <a class="btn sec" href="/admin/dashboard">&larr; Dashboard Admin</a>
+    {% elif user_role == 'organisasi' %}
+    <a class="btn sec" href="/organisasi/laporan">&larr; Laporan Saya</a>
     {% else %}
     <a class="btn sec" href="/verifikasi">&larr; Rekap Laporan</a>
     {% endif %}
@@ -301,14 +303,7 @@
   </div>
 
   <div>
-    {% if r.foto %}
-    <div class="card">
-      <h3 style="margin-top:0">Foto Kerusakan Bangunan</h3>
-      <a href="/foto/{{ r.foto }}" target="_blank">
-        <img class="thumb" src="/foto/{{ r.foto }}" alt="foto kerusakan bangunan" style="max-height:280px;object-fit:cover;width:100%">
-      </a>
-    </div>
-    {% endif %}
+    {% include "_photo_gallery.html" %}
 
     <div class="ai">
       <small style="color:var(--mute);font-weight:700">HASIL KLASIFIKASI AI (rekomendasi)</small>
@@ -319,6 +314,9 @@
       {% if r.ai_confidence and r.ai_confidence < 0.60 %}
       <div style="margin-top:6px"><span class="chip amber">Perlu Pemeriksaan Khusus (Keyakinan &lt; 60%)</span></div>
       {% endif %}
+      {% for iss in r.issues if iss.code == 'FOTO_TIDAK_KONSISTEN' %}
+      <div style="margin-top:6px"><span class="chip amber">Hasil AI antar foto tidak konsisten &mdash; periksa manual</span></div>
+      {% endfor %}
       {% else %}
       <p style="margin:6px 0;color:var(--mute)">Belum ada rekomendasi AI (model belum dipasang atau tidak ada foto). Tentukan manual.</p>
       {% endif %}
@@ -327,8 +325,8 @@
       </div>
     </div>
 
-    {% if user_role == 'petugas' %}
-    <!-- Petugas tidak memiliki hak verifikasi akhir -->
+    {% if user_role in ('petugas', 'organisasi') %}
+    <!-- Petugas & Organisasi tidak memiliki hak verifikasi akhir -->
     <div class="card" style="margin-top:16px;border-left:4px solid var(--teal)">
       <h3 style="margin-top:0">Status Keputusan Admin</h3>
       <p>Status saat ini: <span class="pill p-{{ r.effective_status }}">{{ r.effective_status|stat }}</span></p>
@@ -341,12 +339,18 @@
       {% if r.catatan_admin %}
       <p>Catatan Admin: <i>&ldquo;{{ r.catatan_admin }}&rdquo;</i></p>
       {% endif %}
+      {% if user_role == 'petugas' %}
       <div class="disc" style="margin-top:12px;margin-bottom:10px;font-size:12px">
         Petugas lapangan tidak memiliki hak untuk verifikasi akhir. Gunakan form pemeriksaan awal petugas untuk memberikan catatan lapangan.
       </div>
       <div>
         <a class="btn" style="width:100%;text-align:center" href="/petugas/laporan/{{ r.id }}">Buka Form Pemeriksaan Petugas</a>
       </div>
+      {% else %}
+      <div class="disc" style="margin-top:12px;margin-bottom:0;font-size:12px">
+        Keputusan verifikasi akhir ditetapkan oleh Administrator.
+      </div>
+      {% endif %}
     </div>
     {% else %}
     <!-- Form Verifikasi Keputusan Akhir Admin -->

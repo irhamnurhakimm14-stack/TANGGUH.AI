@@ -1,4 +1,4 @@
-# --- Khusus training / prediksi CNN. Pasang di Google Colab atau laptop yang kuat. ---
--r requirements.txt
+# Full local/Colab training environment. Heavy dependencies are not deployed to Vercel.
+-r requirements-local.txt
 tensorflow>=2.16
 matplotlib>=3.8

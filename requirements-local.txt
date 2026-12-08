@@ -1,11 +1,17 @@
+# Local development, data processing, tests, and optional CLIP inference.
+# Do NOT use this file for Vercel deployment: it installs large ML dependencies.
 -r requirements.txt
-pandas>=2
+
+# Data validation and extraction
+pandas>=2.0
 openpyxl>=3.1
-xlrd>=2
+xlrd>=2.0
 pdfplumber>=0.11
+
+# Tests and local CLIP ViT-B/32 model
+pytest>=8.0
 scikit-learn>=1.4
-pytest>=8
-torch>=2
+joblib>=1.3
+torch>=2.0
 torchvision>=0.15
 transformers>=4.40
-joblib>=1.3

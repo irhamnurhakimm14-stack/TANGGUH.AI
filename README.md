@@ -19,10 +19,12 @@ Stack gratis: Python, Flask, SQLite (satu file, tanpa instal), Gemini API free t
 git clone https://github.com/itsnai/TANGGUH.AI.git && cd TANGGUH.AI
 python -m venv .venv
 .venv\Scripts\activate          # Windows   (Mac/Linux: source .venv/bin/activate)
-pip install -r requirements.txt
+pip install -r requirements-local.txt
 cp .env.example .env            # opsional: isi GEMINI_API_KEY
 python run.py                   # buka http://127.0.0.1:5000
 ```
+
+`requirements.txt` berisi dependensi runtime minimal untuk Vercel/serverless. Untuk pengembangan lokal, gunakan `requirements-local.txt` karena mencakup pandas, ekstraksi PDF, pengujian, dan model CLIP (PyTorch/Transformers). Jangan memasang dependensi ML lokal tersebut ke Vercel: deployment cloud memakai Gemini Vision dan tidak menjalankan inferensi CLIP lokal.
 
 Aplikasi tetap jalan tanpa model CNN (kategori diisi manual) dan tanpa API key (ringkasan pakai template).
 

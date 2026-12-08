@@ -22,16 +22,16 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
-from tangguh import config, db, llm, rules, cloud_db, demo_state
 import re
 from flask import g
+from tangguh import config, db, llm, photos, rules, bantuan_rules, cloud_db, demo_state
 from tangguh.ml import predict
 
-ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_EXT = photos.ALLOWED_EXT
 KABUPATEN = "Nasional / Seluruh Indonesia"
 FIELDS = (
     "nama", "nik", "no_kk", "provinsi", "kabupaten", "kecamatan", "desa", "dusun", "rt_rw",
-    "koordinat", "deskripsi", "nagari", "jorong"
+    "koordinat", "deskripsi", "nagari", "jorong", "status_bantuan", "deskripsi_kebutuhan"
 )
 
 # Label singkat untuk kode temuan pemeriksaan data
@@ -44,6 +44,11 @@ ISSUE_LABEL = {
     "DUP_NIK": "Duplikasi data (NIK sama)", "DUP_KK": "Duplikasi data (No. KK sama)", "DUP_NAMA": "Duplikasi data (nama mirip)",
     "DUP_LOKASI": "Duplikasi data (lokasi & deskripsi mirip)", "DUP_FOTO": "Duplikasi data (foto identik)",
     "AI_TIDAK_YAKIN": "AI tidak yakin",
+    "FOTO_TIDAK_KONSISTEN": "Hasil AI antar foto tidak konsisten",
+    "STATUS_BELUM_TETAPI_ADA_BANTUAN": "Status 'belum' tapi ada catatan bantuan",
+    "STATUS_CUKUP_TETAPI_ADA_KEBUTUHAN": "Status 'cukup' tapi masih ada kebutuhan mendesak",
+    "STATUS_DIBANTU_TANPA_RINCIAN": "Status dibantu tanpa rincian bantuan",
+    "OVERLAP_BANTUAN": "Potensi Tumpang Tindih – Perlu Verifikasi",
 }
 
 STATUS_LABEL = {
@@ -98,7 +103,7 @@ def _ref_map(reports: list[dict]) -> dict:
 
 def create_app():
     app = Flask(__name__)
-    app.config.update(SECRET_KEY=config.SECRET_KEY, MAX_CONTENT_LENGTH=8 * 1024 * 1024)
+    app.config.update(SECRET_KEY=config.SECRET_KEY, MAX_CONTENT_LENGTH=25 * 1024 * 1024)
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     db.init_db()
     if config.DEMO_MODE:
@@ -192,6 +197,11 @@ def create_app():
         if config.DEMO_MODE and request.args.get('check')=='demo':
             status['demo_probe']=demo_smoke()
         return status
+
+    @app.errorhandler(413)
+    def too_large(_e):
+        flash("Total ukuran unggahan melebihi batas server (maksimal 5 MB per foto, maksimal 4 foto).", "error")
+        return redirect(request.referrer or url_for("new_report")), 413
 
     # ---------------------------------------------------------------- Decorator Autentikasi
     def login_required(f):
@@ -411,9 +421,11 @@ def create_app():
         dups = [(ref, db.get_report(ref)) for ref in _dup_refs(r)]
         refs = _ref_map(db.list_reports())
         return render_template("petugas_detail.html", r=r, dups=[(a, b) for a, b in dups if b],
-                               referenced_by=refs.get(rid, []))
+                               referenced_by=refs.get(rid, []),
+                               r_aid_records=db.list_aid_records(report_id=rid),
+                               photos=r.get("photos") or db.list_report_photos(rid))
 
-    # ---------------------------------------------------------------- Dashboard Admin
+    # ---------------------------------------------------------------- Dashboard Admin & Pemantauan Bantuan
     @app.get("/admin/dashboard")
     @role_required("admin")
     def admin_dashboard():
@@ -445,43 +457,176 @@ def create_app():
         return render_template("admin_dashboard.html", rows=rows, tab=tab, c=c,
                                refs=refs, urgent=urgent, dups=dups)
 
-    # ---------------------------------------------------------------- input + draft
-    def _save_photo(draft):
-        """Kembalikan (nama_file, pesan_error). Foto draft lama dipertahankan bila tidak ada foto baru."""
-        foto_name = draft.get("foto") if draft else None
-        file = request.files.get("foto")
-        if config.DEMO_MODE:
-            marker = request.form.get('demo_photo','')
-            if marker and re.fullmatch(r'demo-[a-f0-9]{64}\.jpg',marker):
-                return marker,None
-            if file and file.filename:
-                return foto_name,'Foto demo harus diproses di browser. Muat ulang halaman dan coba lagi.'
-            return foto_name,None
-        if file and file.filename:
-            ext = Path(file.filename).suffix.lower()
-            if ext not in ALLOWED_EXT:
-                return foto_name, "Format foto harus JPG, PNG, atau WebP."
-            if config.CLOUD_DB:
-                try:
-                    foto_name = cloud_db.save_photo(file.stream)
-                except ValueError as exc:
-                    return foto_name, str(exc)
-            else:
-                foto_name = f"{uuid.uuid4().hex}{ext}"
-                file.save(config.UPLOAD_DIR / secure_filename(foto_name))
-        return foto_name, None
+    @app.get("/admin/pemantauan-bantuan")
+    @role_required("admin")
+    def admin_pemantauan_bantuan():
+        aid_filter = request.args.get("status_verifikasi") or "semua"
+        summary = db.get_aid_summary()
+        all_reports = db.list_reports()
+        all_aids = db.list_aid_records()
+        rep_map = {r["id"]: r for r in all_reports}
 
+        # Pasangkan aid records dengan metadata laporan & wilayah
+        enriched_aids = []
+        for a in all_aids:
+            rep = rep_map.get(a["report_id"], {})
+            enriched_aids.append({
+                **a,
+                "report_nama": rep.get("nama", "-"),
+                "report_nik": rep.get("nik", ""),
+                "wilayah": f"{rep.get('desa') or rep.get('nagari') or '-'}, {rep.get('kecamatan') or '-'}",
+                "petugas_nama": rep.get("petugas_nama") or "-",
+            })
+
+        if aid_filter in ("menunggu_verifikasi", "diterima", "ditolak"):
+            filtered_aids = [a for a in enriched_aids if a.get("status_verifikasi") == aid_filter]
+        else:
+            filtered_aids = enriched_aids
+
+        # Deteksi pasangan tumpang tindih untuk tabel investigasi admin
+        overlap_details = []
+        seen_pairs = set()
+        for i in range(len(all_aids)):
+            for j in range(i + 1, len(all_aids)):
+                a1 = all_aids[i]
+                a2 = all_aids[j]
+                r1 = rep_map.get(a1["report_id"])
+                r2 = rep_map.get(a2["report_id"])
+                if r1 and r2:
+                    pair_key = tuple(sorted([a1["id"], a2["id"]]))
+                    if pair_key not in seen_pairs:
+                        ov = bantuan_rules.detect_aid_overlap(a1, r1, a2, r2)
+                        if ov:
+                            seen_pairs.add(pair_key)
+                            overlap_details.append({
+                                "aid1": a1,
+                                "rep1": r1,
+                                "aid2": a2,
+                                "rep2": r2,
+                                "rule": ov,
+                                "bukti": ov.get("bukti", {}),
+                            })
+
+        # Agregasi data per wilayah (Desa / Nagari)
+        per_wilayah = {}
+        for r in all_reports:
+            desa = r.get("desa") or r.get("nagari") or "Wilayah Lain"
+            kec = r.get("kecamatan") or "-"
+            wkey = f"{desa} ({kec})"
+            if wkey not in per_wilayah:
+                per_wilayah[wkey] = {
+                    "desa": desa,
+                    "kecamatan": kec,
+                    "total_rumah": 0,
+                    "total_skor_urgensi": 0,
+                    "belum_ada_bantuan_terkonfirmasi": 0,
+                    "kebutuhan_counter": {},
+                }
+            pw = per_wilayah[wkey]
+            pw["total_rumah"] += 1
+            pw["total_skor_urgensi"] += int(r.get("skor_urgensi") or 0)
+
+            # Cek apakah laporan ini sudah memiliki bantuan yang berstatus Diterima
+            rep_aids = [a for a in all_aids if a["report_id"] == r["id"]]
+            has_confirmed = any(a.get("status_verifikasi") == "diterima" for a in rep_aids)
+            if not has_confirmed:
+                pw["belum_ada_bantuan_terkonfirmasi"] += 1
+
+            for need in r.get("kebutuhan_mendesak") or []:
+                pw["kebutuhan_counter"][need] = pw["kebutuhan_counter"].get(need, 0) + 1
+
+        wilayah_list = []
+        for wkey, pw in per_wilayah.items():
+            avg_score = round(pw["total_skor_urgensi"] / max(1, pw["total_rumah"]), 1)
+            top_needs = sorted(pw["kebutuhan_counter"].items(), key=lambda x: x[1], reverse=True)
+            top_needs_str = ", ".join(f"{k.replace('_', ' ').capitalize()} ({v})" for k, v in top_needs[:3]) or "Tidak ada data khusus"
+            
+            if avg_score >= 8:
+                kategori_urgensi = "Kritis"
+                badge_class = "red"
+            elif avg_score >= 6:
+                kategori_urgensi = "Tinggi"
+                badge_class = "amber"
+            elif avg_score >= 4:
+                kategori_urgensi = "Sedang"
+                badge_class = "amber"
+            else:
+                kategori_urgensi = "Rendah"
+                badge_class = "blue"
+
+            wilayah_list.append({
+                "wilayah": wkey,
+                "desa": pw["desa"],
+                "kecamatan": pw["kecamatan"],
+                "total_rumah": pw["total_rumah"],
+                "belum_ada_bantuan_terkonfirmasi": pw["belum_ada_bantuan_terkonfirmasi"],
+                "avg_skor": avg_score,
+                "kategori_urgensi": kategori_urgensi,
+                "badge_class": badge_class,
+                "top_needs": top_needs_str,
+            })
+
+        wilayah_list = sorted(wilayah_list, key=lambda x: (-x["avg_skor"], -x["belum_ada_bantuan_terkonfirmasi"]))
+
+        return render_template(
+            "admin_pemantauan_bantuan.html",
+            summary=summary,
+            wilayah_list=wilayah_list,
+            overlap_details=overlap_details,
+            aid_records=filtered_aids,
+            aid_filter=aid_filter,
+        )
+
+    @app.post("/admin/bantuan/<int:aid_id>/verifikasi")
+    @role_required("admin")
+    def admin_verify_aid(aid_id: int):
+        status_verifikasi = (request.form.get("status_verifikasi") or "").strip().lower()
+        if status_verifikasi not in ("diterima", "ditolak", "menunggu_verifikasi"):
+            flash("Pilihan status verifikasi bantuan tidak valid.", "error")
+            return redirect(url_for("admin_pemantauan_bantuan")), 400
+
+        admin_nama = session.get("nama") or session.get("username") or "Admin"
+        ok = db.verify_aid_record(aid_id, status_verifikasi, diverifikasi_oleh=admin_nama)
+        if not ok:
+            flash(f"Catatan bantuan ID {aid_id} tidak ditemukan.", "error")
+            return redirect(url_for("admin_pemantauan_bantuan")), 404
+
+        status_str = "Diterima (Terkonfirmasi)" if status_verifikasi == "diterima" else ("Ditolak" if status_verifikasi == "ditolak" else "Menunggu Verifikasi")
+        flash(f"Catatan bantuan #{aid_id} berhasil diperbarui menjadi: {status_str}.", "ok")
+        return redirect(url_for("admin_pemantauan_bantuan"))
+
+    # ---------------------------------------------------------------- input + draft
     @app.route("/laporan/baru", methods=["GET", "POST"])
     def new_report():
         did = request.values.get("draft") or request.form.get("draft_id")
         draft = db.get_report(did) if did else None
         if draft and draft["status"] != "draft":
             draft = None
+        existing_photos = db.list_report_photos(draft["id"]) if draft else []
+        if draft and draft.get("foto") and not existing_photos:
+            # Kompatibilitas bila ada draft lama dengan kolom foto tanpa baris report_photos
+            pid = db.insert_report_photo(
+                draft["id"],
+                draft["foto"],
+                urutan=1,
+                file_hash=photos.compute_file_hash(config.UPLOAD_DIR / draft["foto"]),
+            )
+            existing_photos = db.list_report_photos(draft["id"])
+
         if request.method == "GET":
             if did and not draft:
                 abort(404)
             f = {k: (draft or {}).get(k) or "" for k in FIELDS}
-            f.update(draft_id=draft["id"] if draft else "", foto=draft["foto"] if draft else None)
+            f.update(
+                draft_id=draft["id"] if draft else "",
+                foto=existing_photos[0]["filename"] if existing_photos else (draft["foto"] if draft else None),
+                photos=existing_photos,
+                kebutuhan_mendesak=draft.get("kebutuhan_mendesak") or [] if draft else [],
+                kelompok_rentan=draft.get("kelompok_rentan") or [] if draft else [],
+                status_bantuan=draft.get("status_bantuan") or "belum" if draft else "belum",
+                deskripsi_kebutuhan=draft.get("deskripsi_kebutuhan") or "" if draft else "",
+                aid_records=db.list_aid_records(report_id=draft["id"]) if draft else [],
+            )
             return render_template("input.html", f=f)
 
         f = {k: (request.form.get(k) or "").strip() for k in FIELDS}
@@ -506,52 +651,272 @@ def create_app():
         if not f.get("kabupaten") and f.get("nagari"):
             f["kabupaten"] = "Kabupaten Solok"
 
-        ctx = {**f, "draft_id": draft["id"] if draft else "", "foto": draft["foto"] if draft else None}
+        # Parsing kebutuhan mendesak, kelompok rentan, status bantuan & riwayat bantuan
+        kebutuhan_mendesak = request.form.getlist("kebutuhan_mendesak")
+        kelompok_rentan = request.form.getlist("kelompok_rentan")
+        status_bantuan = (request.form.get("status_bantuan") or f.get("status_bantuan") or "belum").strip().lower()
+        deskripsi_kebutuhan = (request.form.get("deskripsi_kebutuhan") or f.get("deskripsi_kebutuhan") or "").strip()
+
+        aid_sumbers = request.form.getlist("aid_sumber[]") or request.form.getlist("aid_sumber")
+        aid_namas = request.form.getlist("aid_nama_pemberi[]") or request.form.getlist("aid_nama_pemberi")
+        aid_jeniss = request.form.getlist("aid_jenis[]") or request.form.getlist("aid_jenis")
+        aid_tanggals = request.form.getlist("aid_tanggal[]") or request.form.getlist("aid_tanggal")
+        aid_jumlahs = request.form.getlist("aid_jumlah[]") or request.form.getlist("aid_jumlah")
+
+        aid_records_input = []
+        for i in range(len(aid_jeniss)):
+            j = (aid_jeniss[i] or "").strip()
+            s = (aid_sumbers[i] if i < len(aid_sumbers) else "tidak_diketahui").strip()
+            np = (aid_namas[i] if i < len(aid_namas) else "").strip()
+            tgl = (aid_tanggals[i] if i < len(aid_tanggals) else "").strip()
+            jml = (aid_jumlahs[i] if i < len(aid_jumlahs) else "").strip()
+            if j or np or jml or tgl:
+                sumber_str = f"{s.capitalize()}: {np}" if np else s.capitalize()
+                aid_records_input.append({
+                    "jenis_bantuan": j or "bantuan",
+                    "jumlah": jml,
+                    "sumber": sumber_str,
+                    "sumber_kategori": s,
+                    "nama_pemberi": np,
+                    "tanggal_diterima": tgl,
+                    "keterangan": f"Pemberi: {np}" if np else "",
+                    "status_verifikasi": "menunggu_verifikasi",
+                })
+
+        ctx = {
+            **f,
+            "draft_id": draft["id"] if draft else "",
+            "foto": existing_photos[0]["filename"] if existing_photos else (draft["foto"] if draft else None),
+            "photos": existing_photos,
+            "kebutuhan_mendesak": kebutuhan_mendesak,
+            "kelompok_rentan": kelompok_rentan,
+            "status_bantuan": status_bantuan,
+            "deskripsi_kebutuhan": deskripsi_kebutuhan,
+            "aid_records": aid_records_input,
+        }
         aksi = request.form.get("aksi", "kirim")
 
         if aksi != "draft" and not request.form.get("setuju"):
             flash("Centang pernyataan persetujuan penggunaan data terlebih dahulu.", "error")
             return render_template("input.html", f=ctx), 400
-        foto_name, err = _save_photo(draft)
-        if err:
-            flash(err, "error")
-            return render_template("input.html", f=ctx), 400
-        ctx["foto"] = foto_name
 
-        # ---- simpan sebagai draft: tanpa validasi, boleh belum lengkap
+        # Validasi semua foto baru di server secara atomik (sebelum menulis apa pun ke disk/DB)
+        uploaded_files = request.files.getlist("foto")
+        demo_marker = (request.form.get("demo_photo") or "").strip() if config.DEMO_MODE else ""
+        validated_new = []
+        demo_saved_override = None
+
+        if config.DEMO_MODE:
+            if demo_marker and re.fullmatch(r"demo-[a-f0-9]{64}\.jpg", demo_marker):
+                demo_saved_override = [{"filename": demo_marker, "hash": demo_marker[5:-4], "original_name": demo_marker}]
+            elif any(f and getattr(f, "filename", None) and f.filename.strip() for f in uploaded_files):
+                flash("Foto demo harus diproses di browser. Muat ulang halaman dan coba lagi.", "error")
+                return render_template("input.html", f=ctx), 400
+            elif aksi != "draft" and not existing_photos:
+                flash("Unggah minimal 1 foto kerusakan bangunan (maksimal 4 foto).", "error")
+                return render_template("input.html", f=ctx), 400
+        else:
+            validated_new, err = photos.validate_photo_uploads(
+                uploaded_files,
+                existing_photos=existing_photos,
+                upload_dir=config.UPLOAD_DIR,
+                require_min=(aksi != "draft"),
+            )
+            if err:
+                flash(err, "error")
+                return render_template("input.html", f=ctx), 400
+
+        def _persist_new_photos():
+            if demo_saved_override is not None:
+                return demo_saved_override
+            if config.CLOUD_DB:
+                saved = []
+                for item in validated_new:
+                    cname = cloud_db.save_photo(BytesIO(item["bytes"]))
+                    saved.append({"filename": cname, "hash": item["hash"], "original_name": item["original_name"]})
+                return saved
+            return photos.save_validated_photos(validated_new, upload_dir=config.UPLOAD_DIR)
+
+        # ---- simpan sebagai draft: tanpa validasi kelengkapan, foto ditambahkan (bukan menimpa)
         if aksi == "draft":
-            if not any(f.values()) and not foto_name:
+            if not any(f.values()) and not existing_photos and not validated_new and demo_saved_override is None and not aid_records_input and not kebutuhan_mendesak:
                 flash("Isi minimal satu kolom sebelum menyimpan draft.", "error")
                 return render_template("input.html", f=ctx), 400
-            rec = {**f, "foto": foto_name}
+
+            try:
+                saved_new = _persist_new_photos()
+            except ValueError as exc:
+                flash(str(exc), "error")
+                return render_template("input.html", f=ctx), 400
+            foto_name = existing_photos[0]["filename"] if existing_photos else (saved_new[0]["filename"] if saved_new else None)
+
+            urgency_draft = bantuan_rules.calculate_urgency_score({
+                **f,
+                "kerusakan_final": None,
+                "kebutuhan_mendesak": kebutuhan_mendesak,
+                "kelompok_rentan": kelompok_rentan,
+                "status_bantuan": status_bantuan,
+            }, aid_records=aid_records_input)
+
+            rec = {
+                **f,
+                "foto": foto_name,
+                "kebutuhan_mendesak": kebutuhan_mendesak,
+                "kelompok_rentan": kelompok_rentan,
+                "status_bantuan": status_bantuan,
+                "deskripsi_kebutuhan": deskripsi_kebutuhan,
+                "skor_urgensi": urgency_draft["skor"],
+                "faktor_urgensi_json": urgency_draft["faktor"],
+                "kebutuhan_belum_terpenuhi": urgency_draft["unmet_needs"],
+                "petugas_nama": session.get("nama") or session.get("username") or "",
+            }
             if draft:
                 db.update_report(draft["id"], rec, [], "belum_diperiksa", "draft")
                 rid = draft["id"]
+                for old_aid in db.list_aid_records(report_id=rid):
+                    db.delete_aid_record(old_aid["id"])
             else:
                 rid = db.insert_report({**rec, "status": "draft"}, [], "belum_diperiksa")
+
+            start_urutan = len(existing_photos) + 1
+            for offset, item in enumerate(saved_new):
+                db.insert_report_photo(
+                    rid,
+                    item["filename"],
+                    urutan=start_urutan + offset,
+                    file_hash=item["hash"],
+                )
+            db.sync_primary_photo(rid)
+
+            for ar in aid_records_input:
+                db.insert_aid_record({
+                    "report_id": rid,
+                    "jenis_bantuan": ar["jenis_bantuan"],
+                    "jumlah": ar.get("jumlah", ""),
+                    "sumber": ar.get("sumber", ""),
+                    "tanggal_diterima": ar.get("tanggal_diterima", ""),
+                    "keterangan": ar.get("keterangan", ""),
+                    "status_verifikasi": "menunggu_verifikasi",
+                })
+
             flash(f"Draft {rid} tersimpan. Belum dikirim; lanjutkan kapan saja dari menu Draft.", "ok")
             return redirect(url_for("drafts", saved=draft["id"] if draft else "baru"))
 
-        # ---- kirim: 1) pemeriksaan data otomatis  2) klasifikasi foto (CNN)
-        rec = {**f, "foto": foto_name, "id": draft["id"] if draft else None}
+        # ---- kirim: simpan foto lolos validasi, jalankan rule-based & CNN per foto
+        try:
+            saved_new = _persist_new_photos()
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return render_template("input.html", f=ctx), 400
+        foto_name = existing_photos[0]["filename"] if existing_photos else (saved_new[0]["filename"] if saved_new else None)
+
+        rec = {
+            **f,
+            "foto": foto_name,
+            "id": draft["id"] if draft else None,
+            "kebutuhan_mendesak": kebutuhan_mendesak,
+            "kelompok_rentan": kelompok_rentan,
+            "status_bantuan": status_bantuan,
+            "deskripsi_kebutuhan": deskripsi_kebutuhan,
+            "petugas_nama": session.get("nama") or session.get("username") or "",
+        }
         required = {
             **rules.DEFAULT_REQUIRED,
             "deskripsi": "Deskripsi kerusakan",
             "foto": "Foto kerusakan"
         }
         issues = rules.validate_record(rec, existing=db.list_reports(), required=required)
-        ai = predict.predict_image(config.UPLOAD_DIR / foto_name) if foto_name and not config.IS_VERCEL and not config.CLOUD_DB else None
-        if ai and ai["status"] == "tidak_yakin":
+
+        # Validasi konsistensi bantuan (Rule-Based warning: peringatan kuning, tidak pernah menolak)
+        consistency_warnings = bantuan_rules.validate_aid_consistency(status_bantuan, kebutuhan_mendesak, aid_records_input)
+        for cw in consistency_warnings:
+            issues.append({
+                "code": cw["kode"],
+                "level": cw["tingkat"],
+                "field": "status_bantuan",
+                "message": cw["pesan"],
+                "ref_id": None,
+            })
+
+        # Klasifikasi AI untuk setiap foto (foto lama di draft + foto baru)
+        run_visual_ai = not config.IS_VERCEL and not config.CLOUD_DB
+        no_ai = {"status": "model_tidak_tersedia", "label": None, "confidence": None}
+        existing_ai_results = []
+        for ep in existing_photos:
+            ai_res = predict.predict_image(config.UPLOAD_DIR / ep["filename"]) if run_visual_ai else no_ai
+            existing_ai_results.append((ep, ai_res))
+
+        new_ai_results = []
+        for item in saved_new:
+            ai_res = predict.predict_image(config.UPLOAD_DIR / item["filename"]) if run_visual_ai else no_ai
+            new_ai_results.append((item, ai_res))
+
+        all_ai_results = [res for _, res in existing_ai_results] + [res for _, res in new_ai_results]
+        agg = photos.aggregate_ai_results(all_ai_results, conf_min=predict.CONFIDENCE_MIN)
+
+        if agg["tidak_yakin"]:
             issues.append(rules.issue("AI_TIDAK_YAKIN", "warning", "foto",
                                       "AI tidak yakin dengan klasifikasi foto ini; periksa manual."))
-        rec["kerusakan_ai"] = ai["label"] if ai else None
-        rec["ai_confidence"] = ai["confidence"] if ai else None
+        if agg["tidak_konsisten"]:
+            labels_txt = ", ".join(kat_label(lb) for lb in agg["labels_found"])
+            issues.append(rules.issue(
+                "FOTO_TIDAK_KONSISTEN",
+                "warning",
+                "foto",
+                f"Hasil klasifikasi AI antar foto berbeda ({labels_txt}); periksa semua foto secara manual.",
+            ))
+
+        rec["kerusakan_ai"] = agg["kerusakan_ai"]
+        rec["ai_confidence"] = agg["ai_confidence"]
+
+        # Evaluasi Skor Urgensi Transparan
+        urgency_eval = bantuan_rules.calculate_urgency_score({
+            **rec,
+            "kerusakan_final": rec.get("kerusakan_ai"),
+            "kebutuhan_mendesak": kebutuhan_mendesak,
+            "kelompok_rentan": kelompok_rentan,
+            "status_bantuan": status_bantuan,
+        }, aid_records=aid_records_input)
+        rec["skor_urgensi"] = urgency_eval["skor"]
+        rec["faktor_urgensi_json"] = urgency_eval["faktor"]
+        rec["kebutuhan_belum_terpenuhi"] = urgency_eval["unmet_needs"]
+
         rstatus = rules.status_from_issues(issues)
         if draft:
             db.update_report(draft["id"], rec, issues, rstatus, "menunggu")
             rid = draft["id"]
+            for old_aid in db.list_aid_records(report_id=rid):
+                db.delete_aid_record(old_aid["id"])
         else:
             rid = db.insert_report(rec, issues, rstatus)
+
+        # Simpan/perbarui hasil AI tiap foto di tabel report_photos
+        for ep, ai_res in existing_ai_results:
+            if ep.get("id"):
+                db.update_report_photo_ai(ep["id"], ai_res.get("label"), ai_res.get("confidence"))
+
+        start_urutan = len(existing_photos) + 1
+        for offset, (item, ai_res) in enumerate(new_ai_results):
+            db.insert_report_photo(
+                rid,
+                item["filename"],
+                urutan=start_urutan + offset,
+                ai_label=ai_res.get("label"),
+                ai_confidence=ai_res.get("confidence"),
+                file_hash=item["hash"],
+            )
+        db.sync_primary_photo(rid)
+
+        for ar in aid_records_input:
+            db.insert_aid_record({
+                "report_id": rid,
+                "jenis_bantuan": ar["jenis_bantuan"],
+                "jumlah": ar.get("jumlah", ""),
+                "sumber": ar.get("sumber", ""),
+                "tanggal_diterima": ar.get("tanggal_diterima", ""),
+                "keterangan": ar.get("keterangan", ""),
+                "status_verifikasi": "menunggu_verifikasi",
+            })
 
         dups = [i for i in issues if i["code"].startswith("DUP_")]
         if dups:
@@ -564,13 +929,25 @@ def create_app():
             flash(f"{n_err} data perlu diperbaiki (lihat hasil pemeriksaan di bawah).", "error")
         return redirect(url_for("detail", rid=rid, saved=draft["id"] if draft else "baru"))
 
+    @app.post("/draft/<rid>/foto/<int:pid>/hapus")
+    def delete_draft_photo(rid, pid):
+        r = db.get_report(rid)
+        if not r or r["status"] != "draft":
+            abort(404)
+        photo = db.get_report_photo(pid)
+        if not photo or photo["report_id"] != rid:
+            abort(404)
+        db.delete_report_photo(pid, upload_dir=config.UPLOAD_DIR)
+        flash("Foto berhasil dihapus dari draft.", "ok")
+        return redirect(url_for("new_report", draft=rid))
+
     @app.get("/draft")
     def drafts():
         return render_template("drafts.html", rows=db.list_reports("draft"))
 
     @app.post("/draft/<rid>/hapus")
     def delete_draft(rid):
-        gone = db.delete_draft(rid)
+        gone = db.delete_draft(rid, upload_dir=config.UPLOAD_DIR)
         if not gone:
             abort(404)
         flash(f"Draft {rid} dihapus.", "ok")
@@ -587,7 +964,9 @@ def create_app():
         refs = _ref_map(db.list_reports())
         dups = [(ref, db.get_report(ref)) for ref in _dup_refs(r)]
         return render_template("detail.html", r=r, dups=[(a, b) for a, b in dups if b],
-                               referenced_by=refs.get(rid, []))
+                               referenced_by=refs.get(rid, []),
+                               r_aid_records=db.list_aid_records(report_id=rid),
+                               photos=r.get("photos") or db.list_report_photos(rid))
 
     @app.post("/laporan/<rid>/verifikasi")
     def verify(rid):
@@ -754,7 +1133,7 @@ def create_app():
     @app.post("/laporan/<rid>/hapus-permanen")
     @role_required("admin")
     def admin_delete(rid):
-        db.delete_report_admin(rid)
+        db.delete_report_admin(rid, upload_dir=config.UPLOAD_DIR)
         flash(f"Laporan {rid} telah dihapus permanen oleh Administrator.", "ok")
         return redirect(url_for("admin_dashboard"))
 

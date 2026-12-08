@@ -22,6 +22,9 @@ DATASET_DIR = DATA_DIR / "dataset"
 MODEL_DIR = ROOT / "models"
 UPLOAD_DIR = Path("/tmp/tangguh-ai/uploads") if IS_VERCEL else ROOT / "uploads"
 DB_PATH = DATA_DIR / "tangguh.sqlite3"
+if IS_VERCEL:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 # Kode provinsi pada 2 digit pertama NIK. Sumatera Barat = 13.
 ALLOWED_NIK_PROVINCE = ("13",)

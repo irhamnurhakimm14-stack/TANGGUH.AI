@@ -1,182 +1,100 @@
 {% extends "base.html" %}
-{% block title %}Pemantauan Bantuan &amp; Urgensi - TANGGUH.AI{% endblock %}
+{% block title %}Pemantauan Bantuan - TANGGUH.AI{% endblock %}
 {% block body %}
-<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
   <div>
-    <h1 style="margin:0 0 4px">Pemantauan Bantuan &amp; Urgensi Pascabencana</h1>
-    <p class="sub" style="margin:0">Pusat koordinasi penyaluran bantuan, deteksi potensi tumpang tindih, dan pemantauan kebutuhan mendesak.</p>
+    <h1 style="margin:0 0 4px">Pemantauan Bantuan</h1>
+    <p class="sub" style="margin:0">Pantau wilayah yang belum dibantu, verifikasi catatan bantuan, dan koordinasikan rencana lembaga.</p>
   </div>
-  <div style="display:flex;gap:8px">
-    <a class="btn sec" href="/admin/dashboard">&larr; Dashboard Admin</a>
-    <a class="btn" href="/laporan/baru">+ Input Laporan</a>
-  </div>
+  <a class="btn" href="/laporan/baru">+ Input Laporan</a>
 </div>
 
-<div class="disc" style="margin-top:4px;margin-bottom:14px">
-  <b>Prinsip Koordinasi &amp; Validasi Bantuan:</b>
-  Sistem memantau pemenuhan kebutuhan logistik secara berkeadilan.
-  <b>Hanya catatan bantuan dengan status &ldquo;Diterima (Terkonfirmasi)&rdquo;</b> yang dihitung resmi mengurangi daftar kebutuhan mendesak warga.
-  Potensi tumpang tindih terdeteksi apabila satu rumah tangga tercatat menerima jenis bantuan identik dari lembaga/pemberi berbeda dalam rentang waktu &le; 7 hari.
+<div class="grid3" style="grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px">
+  <div class="card stat"><b>{{ ws.total_rumah }}</b><span>Rumah terdata</span></div>
+  <div class="card stat" style="border-left:4px solid #ea580c"><b style="color:#ea580c">{{ ws.n_perlu_dibantu }}</b><span>Wilayah belum dibantu sama sekali</span></div>
+  <div class="card stat" style="border-left:4px solid #b91c1c" title="Rumah dengan skor urgensi 5 atau lebih dan belum ada bantuan berstatus Diterima"><b style="color:#b91c1c">{{ ws.mendesak }}</b><span>Rumah mendesak belum dibantu</span></div>
+  <div class="card stat" style="border-left:4px solid #b45309"><b style="color:#b45309">{{ n_menunggu }}</b><span>Catatan bantuan menunggu verifikasi</span></div>
 </div>
 
-<!-- Kartu Ringkasan Statistik Bantuan & Urgensi -->
-<div class="grid3" style="grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px">
-  <div class="card stat">
-    <b>{{ summary.total_laporan or 0 }}</b>
-    <span>Total Laporan Terdata</span>
-  </div>
-  <div class="card stat" style="border-left:4px solid #b91c1c" title="Cara membaca: jumlah rumah dengan skor urgensi >= 5 yang belum memiliki catatan bantuan berstatus Diterima">
-    <b style="color:#b91c1c">{{ summary.lokasi_kebutuhan_mendesak_belum_terpenuhi or 0 }}</b>
-    <span>Mendesak Belum Terpenuhi</span>
-    <small style="display:block;font-size:10px;color:var(--mute);margin-top:2px">Cara membaca: skor urgensi &ge; 5 &amp; belum ada bantuan Diterima</small>
-  </div>
-  <div class="card stat" style="border-left:4px solid #b45309">
-    <b style="color:#b45309">{{ summary.total_bantuan_menunggu or 0 }}</b>
-    <span>Menunggu Verifikasi Bantuan</span>
-  </div>
-  <div class="card stat" style="border-left:4px solid #6b21a8">
-    <b style="color:#6b21a8">{{ summary.potensi_tumpang_tindih_count or 0 }}</b>
-    <span>Potensi Tumpang Tindih</span>
-  </div>
+<div class="subtabs">
+  <a class="{{ 'on' if tab=='ringkasan' }}" href="/admin/pemantauan-bantuan?tab=ringkasan">Ringkasan</a>
+  <a class="{{ 'on' if tab=='belum' }}" href="/admin/pemantauan-bantuan?tab=belum">Belum Dibantu <span class="n hot">{{ ws.n_perlu_dibantu }}</span></a>
+  <a class="{{ 'on' if tab=='wilayah' }}" href="/admin/pemantauan-bantuan?tab=wilayah">Semua Wilayah</a>
+  <a class="{{ 'on' if tab=='rencana' }}" href="/admin/pemantauan-bantuan?tab=rencana">Rencana Lembaga <span class="n">{{ n_plan_aktif }}</span></a>
+  <a class="{{ 'on' if tab=='verifikasi' }}" href="/admin/pemantauan-bantuan?tab=verifikasi">Verifikasi Bantuan <span class="n {{ 'hot' if n_menunggu }}">{{ n_menunggu }}</span></a>
 </div>
 
-<!-- BAGIAN 1: TABEL POTENSI TUMPANG TINDIH BANTUAN -->
-<div class="card" style="border-top:3px solid #dc2626;margin-bottom:20px">
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-    <div>
-      <h3 style="margin:0;color:#991b1b">Peringatan: Potensi Tumpang Tindih Penyaluran Bantuan</h3>
-      <small style="color:var(--mute)">Daftar bantuan yang terindikasi ganda pada rumah tangga yang sama dari donor berbeda dalam rentang waktu &le; 7 hari.</small>
-    </div>
-    <span class="pill p-ditolak" style="font-size:12px;font-weight:700">
-      {{ overlap_details|length }} Kasus Terdeteksi
-    </span>
+{% if tab == 'ringkasan' %}
+  {% if n_menunggu %}<div class="callout amber"><span><b>{{ n_menunggu }} catatan bantuan</b> menunggu verifikasi Anda. Bantuan baru dihitung setelah berstatus Diterima.</span><a class="btn" style="padding:6px 12px" href="/admin/pemantauan-bantuan?tab=verifikasi&status_verifikasi=menunggu_verifikasi">Verifikasi sekarang</a></div>{% endif %}
+  {% if overlap_details or plan_overlaps %}<div class="callout red"><span><b>Potensi tumpang tindih:</b> {{ overlap_details|length }} catatan bantuan dan {{ plan_overlaps|length }} rencana lembaga perlu dikoordinasikan.</span><a class="btn sec" style="padding:6px 12px" href="/admin/pemantauan-bantuan?tab=rencana">Lihat rencana</a></div>{% endif %}
+  {% if ws.n_perlu_dibantu %}<div class="callout red"><span><b>{{ ws.n_perlu_dibantu }} wilayah</b> belum menerima bantuan terkonfirmasi sama sekali.</span><a class="btn" style="padding:6px 12px" href="/admin/pemantauan-bantuan?tab=belum&status_wilayah=perlu_dibantu">Cek wilayahnya</a></div>{% endif %}
+  {% if not n_menunggu and not overlap_details and not plan_overlaps and not ws.n_perlu_dibantu %}<div class="callout ok">Tidak ada yang perlu ditindaklanjuti saat ini.</div>{% endif %}
+  <div class="card">
+    <h3 style="margin:0 0 4px">5 wilayah paling perlu perhatian</h3>
+    <small style="color:var(--mute)">Diurutkan dari rumah mendesak yang belum dibantu. Klik wilayah untuk melihat rumahnya.</small>
+    <table style="margin-top:8px"><thead><tr><th>Wilayah</th><th>Belum dibantu</th><th>Urgensi</th><th>Kebutuhan dominan</th></tr></thead><tbody>
+    {% for w in belum_list[:5] %}
+      <tr><td><a href="/admin/pemantauan-bantuan?tab=belum&kecamatan={{ w.kecamatan|lower|urlencode }}#w-{{ loop.index }}"><b>{{ w.desa }}</b></a><br><small class="sub">{{ w.kecamatan }}</small></td>
+      <td><b>{{ w.belum_ada_bantuan_terkonfirmasi }}</b> dari {{ w.total_rumah }} rumah</td>
+      <td><b>{{ w.avg_skor }}</b>/10 <span class="chip {{ w.badge_class }}">{{ w.kategori_urgensi }}</span></td>
+      <td style="font-size:12px">{{ w.top_needs }}</td></tr>
+    {% else %}<tr><td colspan="4" style="text-align:center;color:var(--mute);padding:18px">Semua wilayah sudah menerima bantuan terkonfirmasi.</td></tr>{% endfor %}
+    </tbody></table>
   </div>
+  <details class="disc"><summary style="cursor:pointer"><b>Cara membaca angka di halaman ini</b></summary>
+    Hanya catatan bantuan berstatus <b>Diterima (Terkonfirmasi)</b> yang dihitung mengurangi kebutuhan. Rumah <b>mendesak</b> = skor urgensi 5 atau lebih dan belum ada bantuan Diterima.
+    Tumpang tindih = jenis bantuan sama untuk rumah/wilayah yang sama dari lembaga berbeda dalam 7 hari. Sistem hanya memberi peringatan, tidak menghapus apa pun.</details>
 
-  {% if overlap_details %}
-  <table>
-    <thead>
-      <tr>
-        <th>Status Indikasi</th>
-        <th>Penerima / Lokasi</th>
-        <th>Catatan Bantuan Pertama</th>
-        <th>Catatan Bantuan Pembanding</th>
-        <th>Bukti &amp; Analisis Sistem</th>
-        <th>Aksi Investigasi</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for item in overlap_details %}
-      <tr class="row-alert">
-        <td>
-          <span class="pill" style="background:#fee2e2;color:#b91c1c;border:1px solid #f87171;font-weight:700;font-size:11px;display:inline-block;padding:3px 8px">
-            Potensi Tumpang Tindih – Perlu Verifikasi
-          </span>
-          <div style="font-size:11px;color:var(--mute);margin-top:4px">
-            Kategori: <b>{{ item.bukti.kategori_bantuan_sama|capitalize }}</b>
-          </div>
-        </td>
-        <td>
-          <b>{{ item.rep1.nama }}</b><br>
-          <small class="sub">{{ item.rep1.nik|mask_nik }} &middot; {{ item.rep1|lokasi }}</small>
-        </td>
-        <td style="font-size:12px">
-          <b><a href="/laporan/{{ item.rep1.id }}">{{ item.rep1.id }}</a></b>: {{ item.aid1.jenis_bantuan }}<br>
-          <span style="color:var(--mute)">Pemberi:</span> {{ item.aid1.sumber }}<br>
-          <span style="color:var(--mute)">Tgl:</span> {{ item.aid1.tanggal_diterima or '-' }} &middot;
-          <span class="pill {{ 'p-terverifikasi' if item.aid1.status_verifikasi=='diterima' else ('p-ditolak' if item.aid1.status_verifikasi=='ditolak' else 'p-menunggu') }}" style="font-size:10px;padding:1px 6px">
-            {{ item.aid1.status_verifikasi|stat }}
-          </span>
-        </td>
-        <td style="font-size:12px">
-          <b><a href="/laporan/{{ item.rep2.id }}">{{ item.rep2.id }}</a></b>: {{ item.aid2.jenis_bantuan }}<br>
-          <span style="color:var(--mute)">Pemberi:</span> {{ item.aid2.sumber }}<br>
-          <span style="color:var(--mute)">Tgl:</span> {{ item.aid2.tanggal_diterima or '-' }} &middot;
-          <span class="pill {{ 'p-terverifikasi' if item.aid2.status_verifikasi=='diterima' else ('p-ditolak' if item.aid2.status_verifikasi=='ditolak' else 'p-menunggu') }}" style="font-size:10px;padding:1px 6px">
-            {{ item.aid2.status_verifikasi|stat }}
-          </span>
-        </td>
-        <td style="font-size:12px">
-          <div>&bull; Selisih waktu: <b>{{ item.bukti.selisih_hari }} hari</b> (&le; 7 hari)</div>
-          <div>&bull; Kecocokan KK: <span class="chip {{ 'red' if item.bukti.tingkat_keyakinan_keluarga=='indikasi_kuat' else 'amber' }}">{{ item.bukti.tingkat_keyakinan_keluarga|replace('_', ' ')|capitalize }}</span></div>
-          <small style="color:var(--mute)">{{ item.bukti.alasan_keluarga }}</small>
-        </td>
-        <td style="white-space:nowrap">
-          <a class="btn sec" style="padding:4px 8px;font-size:11px" href="/laporan/{{ item.rep1.id }}">Cek {{ item.rep1.id }}</a>
-          <a class="btn sec" style="padding:4px 8px;font-size:11px" href="/laporan/{{ item.rep2.id }}">Cek {{ item.rep2.id }}</a>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <div class="iss info" style="background:var(--ok-bg);color:var(--ok);margin:6px 0">
-    Tidak ditemukan potensi tumpang tindih bantuan antar lembaga. Penyaluran logistik saat ini tercatat terdistribusi dengan baik.
-  </div>
-  {% endif %}
-</div>
+{% elif tab == 'belum' %}
+  {% set filter_action = '/admin/pemantauan-bantuan' %}{% set filter_tab = 'belum' %}{% include '_wilayah_filter.html' %}
+  <p class="mini" style="margin:0 0 10px">Wilayah yang belum atau baru sebagian dibantu. Buka untuk melihat rumahnya, lalu klik ID untuk memeriksa laporan. Cek berkala halaman ini.</p>
+  {% set grp = belum_list|selectattr('status_wilayah','equalto','perlu_dibantu')|list %}
+  <h3 style="margin:14px 0 8px">Belum dibantu sama sekali ({{ grp|length }})</h3>
+  {% for w in grp %}
+  {% set key = w.desa ~ ' (' ~ w.kecamatan ~ ')' %}{% set hs = houses_by_wilayah.get(key, []) %}
+  <details class="card rumah" id="w-{{ loop.index }}" style="margin-bottom:8px" {% if loop.first and belum_list|length < 4 %}open{% endif %}>
+    <summary>
+      <b>{{ w.desa }}</b> <span class="sub">· {{ w.kecamatan }}</span>
+      <span class="chip {{ w.status_wilayah_badge }}" style="margin-left:6px">{{ 'Belum dibantu' if w.status_wilayah == 'perlu_dibantu' else 'Sebagian dibantu' }}</span>
+      <span class="mini" style="margin-left:6px">{{ w.belum_ada_bantuan_terkonfirmasi }} dari {{ w.total_rumah }} rumah · urgensi {{ w.avg_skor }}/10 ({{ w.kategori_urgensi }})</span>
+      {% if w.active_plans %}<span class="chip blue">{{ w.active_plans|length }} rencana lembaga</span>{% endif %}
+    </summary>
+    <table style="margin-top:8px"><thead><tr><th>ID</th><th>Penerima</th><th>Kerusakan</th><th>Skor</th><th>Kebutuhan</th><th></th></tr></thead><tbody>
+    {% for r in hs %}<tr><td><b>{{ r.id }}</b></td><td>{{ r.nama }}<br><small class="sub">{{ r.nik|mask_nik }}</small></td><td>{{ (r.kerusakan_final or r.kerusakan_awal or '-')|kat if (r.kerusakan_final or r.kerusakan_awal) else '-' }}</td><td>{{ r.skor_urgensi or 0 }}/10</td><td class="mini">{{ r.kebutuhan_mendesak if r.kebutuhan_mendesak is string else (r.kebutuhan_mendesak or [])|join(', ') }}</td><td><a class="btn-sm" href="/laporan/{{ r.id }}">Periksa</a></td></tr>{% endfor %}
+    </tbody></table>
+  </details>
+  {% else %}<div class="callout ok">Tidak ada wilayah yang belum dibantu pada filter ini.</div>{% endfor %}
+  {% set grp = belum_list|selectattr('status_wilayah','equalto','sebagian')|list %}
+  {% if grp %}<h3 style="margin:18px 0 8px">Baru sebagian dibantu ({{ grp|length }})</h3>
+  {% for w in grp %}
+  {% set key = w.desa ~ ' (' ~ w.kecamatan ~ ')' %}{% set hs = houses_by_wilayah.get(key, []) %}
+  <details class="card rumah" id="w-{{ loop.index }}" style="margin-bottom:8px" {% if loop.first and belum_list|length < 4 %}open{% endif %}>
+    <summary>
+      <b>{{ w.desa }}</b> <span class="sub">· {{ w.kecamatan }}</span>
+      <span class="chip {{ w.status_wilayah_badge }}" style="margin-left:6px">{{ 'Belum dibantu' if w.status_wilayah == 'perlu_dibantu' else 'Sebagian dibantu' }}</span>
+      <span class="mini" style="margin-left:6px">{{ w.belum_ada_bantuan_terkonfirmasi }} dari {{ w.total_rumah }} rumah · urgensi {{ w.avg_skor }}/10 ({{ w.kategori_urgensi }})</span>
+      {% if w.active_plans %}<span class="chip blue">{{ w.active_plans|length }} rencana lembaga</span>{% endif %}
+    </summary>
+    <table style="margin-top:8px"><thead><tr><th>ID</th><th>Penerima</th><th>Kerusakan</th><th>Skor</th><th>Kebutuhan</th><th></th></tr></thead><tbody>
+    {% for r in hs %}<tr><td><b>{{ r.id }}</b></td><td>{{ r.nama }}<br><small class="sub">{{ r.nik|mask_nik }}</small></td><td>{{ (r.kerusakan_final or r.kerusakan_awal or '-')|kat if (r.kerusakan_final or r.kerusakan_awal) else '-' }}</td><td>{{ r.skor_urgensi or 0 }}/10</td><td class="mini">{{ r.kebutuhan_mendesak if r.kebutuhan_mendesak is string else (r.kebutuhan_mendesak or [])|join(', ') }}</td><td><a class="btn-sm" href="/laporan/{{ r.id }}">Periksa</a></td></tr>{% endfor %}
+    </tbody></table>
+  </details>
+  {% endfor %}{% endif %}
 
-<!-- BAGIAN 2: TABEL PEMANTAUAN WILAYAH (DESA / NAGARI) -->
-<div class="card" style="margin-bottom:20px">
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-    <div>
-      <h3 style="margin:0">Pemantauan Tingkat Urgensi per Wilayah</h3>
-      <small style="color:var(--mute)">Urutan prioritas wilayah dihitung dari rata-rata skor urgensi dan jumlah rumah yang belum menerima intervensi bantuan.</small>
-    </div>
-  </div>
+{% elif tab == 'wilayah' %}
+  {% set filter_action = '/admin/pemantauan-bantuan' %}{% set filter_tab = 'wilayah' %}{% include '_wilayah_filter.html' %}
+  <div class="card"><table><thead><tr><th>Wilayah</th><th>Rumah</th><th>Belum dibantu</th><th>Urgensi</th><th>Status</th><th>Kebutuhan dominan</th></tr></thead><tbody>
+  {% for w in wilayah_list %}<tr><td><b>{{ w.desa }}</b><br><small class="sub">{{ w.kecamatan }}</small></td><td>{{ w.total_rumah }}</td>
+    <td>{% if w.belum_ada_bantuan_terkonfirmasi %}<b style="color:#b91c1c">{{ w.belum_ada_bantuan_terkonfirmasi }}</b>{% else %}<span style="color:var(--ok)">0</span>{% endif %}</td>
+    <td><b>{{ w.avg_skor }}</b>/10 <span class="chip {{ w.badge_class }}">{{ w.kategori_urgensi }}</span></td>
+    <td><span class="chip {{ w.status_wilayah_badge }}">{{ w.status_wilayah_label }}</span></td><td style="font-size:12px">{{ w.top_needs }}</td></tr>
+  {% else %}<tr><td colspan="6" style="text-align:center;color:var(--mute);padding:18px">Tidak ada wilayah yang cocok.</td></tr>{% endfor %}
+  </tbody></table></div>
 
-  <table>
-    <thead>
-      <tr>
-        <th>Wilayah (Desa/Nagari &amp; Kec)</th>
-        <th>Rumah Terdampak</th>
-        <th>Belum Menerima Bantuan Terkonfirmasi</th>
-        <th>Rata-rata Skor Urgensi</th>
-        <th>Tingkat Prioritas</th>
-        <th>Kebutuhan Dominan</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for w in wilayah_list %}
-      <tr>
-        <td>
-          <b>{{ w.desa }}</b><br>
-          <small class="sub">{{ w.kecamatan }}</small>
-        </td>
-        <td><b>{{ w.total_rumah }}</b> rumah</td>
-        <td>
-          {% if w.belum_ada_bantuan_terkonfirmasi > 0 %}
-          <span style="color:#b91c1c;font-weight:700">{{ w.belum_ada_bantuan_terkonfirmasi }} rumah</span>
-          {% else %}
-          <span style="color:var(--ok)">Semua telah terkonfirmasi</span>
-          {% endif %}
-        </td>
-        <td>
-          <b style="font-size:15px">{{ w.avg_skor }}</b> <small style="color:var(--mute)">/ 10</small>
-        </td>
-        <td>
-          <span class="chip {{ w.badge_class }}" style="font-size:12px;font-weight:700">
-            {{ w.kategori_urgensi }}
-          </span>
-        </td>
-        <td style="font-size:12px">{{ w.top_needs }}</td>
-      </tr>
-      {% else %}
-      <tr><td colspan="6" style="text-align:center;padding:20px;color:var(--mute)">Belum ada data laporan wilayah yang tersimpan.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-
-<!-- BAGIAN 3: RENCANA & KOMITMEN LEMBAGA / ORGANISASI -->
-<div class="card" style="margin-bottom:20px">
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-    <div>
-      <h3 style="margin:0">Rencana &amp; Komitmen Lembaga</h3>
-      <small style="color:var(--mute)">Seluruh rencana bantuan dari organisasi/lembaga. Sistem memberi peringatan bila ada potensi tumpang tindih (&le; 7 hari di wilayah &amp; jenis sama); tidak ada penghapusan otomatis.</small>
-    </div>
-    <span class="chip blue">{{ all_plans|length if all_plans else 0 }} rencana</span>
-  </div>
-
+{% elif tab == 'rencana' %}
+<div class="card">
+  <h3 style="margin:0 0 4px">Rencana &amp; Komitmen Lembaga</h3>
+  <small style="color:var(--mute)">Peringatan tumpang tindih hanya saran koordinasi, tidak ada penghapusan otomatis.</small>
   <table>
     <thead>
       <tr>
@@ -248,110 +166,99 @@
       {% endfor %}
     </tbody>
   </table>
+
 </div>
 
-<!-- BAGIAN 4: TABEL SELURUH CATATAN BANTUAN MASUK -->
-<div class="card">
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-    <div>
-      <h3 style="margin:0">Daftar Seluruh Catatan Bantuan Masuk</h3>
-      <small style="color:var(--mute)">Verifikasi catatan bantuan yang dilaporkan oleh petugas lapangan atau organisasi.</small>
-    </div>
-  </div>
-
-  <div class="disc" style="margin-top:0;margin-bottom:12px;font-size:12px">
-    <b>Cara membaca status verifikasi:</b>
-    <b>Menunggu Verifikasi</b> = belum dihitung;
-    <b>Terima</b> = dihitung sebagai bantuan terkonfirmasi;
-    <b>Tolak</b> = tidak dihitung.
-  </div>
-
-  <!-- Filter Status Verifikasi -->
-  <div class="tabs" style="margin-bottom:12px">
-    <a class="btn {{ '' if aid_filter=='semua' else 'sec' }}" href="/admin/pemantauan-bantuan?status_verifikasi=semua">Semua ({{ aid_records|length }})</a>
-    <a class="btn {{ '' if aid_filter=='menunggu_verifikasi' else 'sec' }}" href="/admin/pemantauan-bantuan?status_verifikasi=menunggu_verifikasi">Menunggu Verifikasi ({{ summary.total_bantuan_menunggu or 0 }})</a>
-    <a class="btn {{ '' if aid_filter=='diterima' else 'sec' }}" href="/admin/pemantauan-bantuan?status_verifikasi=diterima">Diterima / Terkonfirmasi ({{ summary.total_bantuan_terkonfirmasi or 0 }})</a>
-    <a class="btn {{ '' if aid_filter=='ditolak' else 'sec' }}" href="/admin/pemantauan-bantuan?status_verifikasi=ditolak">Ditolak ({{ summary.total_bantuan_ditolak or 0 }})</a>
-  </div>
-
+{% else %}
+{% if overlap_details %}
+<details class="card" style="border-top:3px solid #dc2626;margin-bottom:12px" open>
+  <summary style="cursor:pointer"><b style="color:#991b1b">{{ overlap_details|length }} potensi tumpang tindih bantuan</b> <span class="mini">(satu rumah, jenis sama, pemberi berbeda, selisih 7 hari atau kurang)</span></summary>
   <table>
     <thead>
       <tr>
-        <th>ID &amp; Penerima</th>
-        <th>Wilayah</th>
-        <th>Asal Data</th>
-        <th>Sumber / Lembaga Pemberi</th>
-        <th>Jenis Bantuan &amp; Jumlah</th>
-        <th>Tanggal Diterima</th>
-        <th>Status Verifikasi</th>
-        <th>Aksi Verifikasi Admin</th>
+        <th>Status Indikasi</th>
+        <th>Penerima / Lokasi</th>
+        <th>Catatan Bantuan Pertama</th>
+        <th>Catatan Bantuan Pembanding</th>
+        <th>Bukti &amp; Analisis Sistem</th>
+        <th>Aksi Investigasi</th>
       </tr>
     </thead>
     <tbody>
-      {% for aid in aid_records %}
-      <tr>
+      {% for item in overlap_details %}
+      <tr class="row-alert">
         <td>
-          <a href="/laporan/{{ aid.report_id }}"><b>{{ aid.report_id }}</b></a> &middot; <small style="color:var(--mute)">#{{ aid.id }}</small><br>
-          <b>{{ aid.report_nama }}</b><br>
-          <small class="sub">{{ aid.report_nik|mask_nik }}</small>
-        </td>
-        <td style="font-size:12px">{{ aid.wilayah }}</td>
-        <td style="font-size:12px">
-          <span class="chip {{ 'amber' if aid.asal_peran == 'organisasi' or aid.org_id else 'blue' }}">{{ aid.asal_data }}</span>
-        </td>
-        <td>
-          <b>{{ aid.sumber|sumber_lbl }}</b>
-          {% if aid.keterangan %}
-          <div style="font-size:11px;color:var(--mute)">{{ aid.keterangan }}</div>
-          {% endif %}
-        </td>
-        <td>
-          <b>{{ aid.jenis_bantuan|jenis_lbl }}</b>
-          {% if aid.jumlah %}
-          <div style="font-size:12px;color:var(--ink)">{{ aid.jumlah }}</div>
-          {% endif %}
-        </td>
-        <td style="font-size:12px">{{ aid.tanggal_diterima or '-' }}</td>
-        <td>
-          {% if aid.status_verifikasi == 'diterima' %}
-          <span class="pill p-terverifikasi">Diterima (Terkonfirmasi)</span>
-          {% if aid.diverifikasi_oleh %}
-          <div style="font-size:10px;color:var(--mute);margin-top:2px">Oleh: {{ aid.diverifikasi_oleh }}</div>
-          {% endif %}
-          {% elif aid.status_verifikasi == 'ditolak' %}
-          <span class="pill p-ditolak">Ditolak</span>
-          {% if aid.diverifikasi_oleh %}
-          <div style="font-size:10px;color:var(--mute);margin-top:2px">Oleh: {{ aid.diverifikasi_oleh }}</div>
-          {% endif %}
-          {% else %}
-          <span class="pill p-menunggu">Menunggu Verifikasi</span>
-          {% endif %}
-        </td>
-        <td style="white-space:nowrap">
-          <div style="display:flex;gap:4px">
-            {% if aid.status_verifikasi != 'diterima' %}
-            <form method="post" action="/admin/bantuan/{{ aid.id }}/verifikasi" style="display:inline">
-              <input type="hidden" name="status_verifikasi" value="diterima">
-              <button class="btn-sm" style="background:#dcfce7;color:#166534;border-color:#86efac" onclick="return confirm('Konfirmasi bantuan #{{ aid.id }} sebagai Diterima?')">
-                Terima
-              </button>
-            </form>
-            {% endif %}
-            {% if aid.status_verifikasi != 'ditolak' %}
-            <form method="post" action="/admin/bantuan/{{ aid.id }}/verifikasi" style="display:inline">
-              <input type="hidden" name="status_verifikasi" value="ditolak">
-              <button class="btn-sm danger" onclick="return confirm('Tolak catatan bantuan #{{ aid.id }}?')">
-                Tolak
-              </button>
-            </form>
-            {% endif %}
+          <span class="pill" style="background:#fee2e2;color:#b91c1c;border:1px solid #f87171;font-weight:700;font-size:11px;display:inline-block;padding:3px 8px">
+            Potensi Tumpang Tindih – Perlu Verifikasi
+          </span>
+          <div style="font-size:11px;color:var(--mute);margin-top:4px">
+            Kategori: <b>{{ item.bukti.kategori_bantuan_sama|capitalize }}</b>
           </div>
         </td>
+        <td>
+          <b>{{ item.rep1.nama }}</b><br>
+          <small class="sub">{{ item.rep1.nik|mask_nik }} &middot; {{ item.rep1|lokasi }}</small>
+        </td>
+        <td style="font-size:12px">
+          <b><a href="/laporan/{{ item.rep1.id }}">{{ item.rep1.id }}</a></b>: {{ item.aid1.jenis_bantuan }}<br>
+          <span style="color:var(--mute)">Pemberi:</span> {{ item.aid1.sumber }}<br>
+          <span style="color:var(--mute)">Tgl:</span> {{ item.aid1.tanggal_diterima or '-' }} &middot;
+          <span class="pill {{ 'p-terverifikasi' if item.aid1.status_verifikasi=='diterima' else ('p-ditolak' if item.aid1.status_verifikasi=='ditolak' else 'p-menunggu') }}" style="font-size:10px;padding:1px 6px">
+            {{ item.aid1.status_verifikasi|stat }}
+          </span>
+        </td>
+        <td style="font-size:12px">
+          <b><a href="/laporan/{{ item.rep2.id }}">{{ item.rep2.id }}</a></b>: {{ item.aid2.jenis_bantuan }}<br>
+          <span style="color:var(--mute)">Pemberi:</span> {{ item.aid2.sumber }}<br>
+          <span style="color:var(--mute)">Tgl:</span> {{ item.aid2.tanggal_diterima or '-' }} &middot;
+          <span class="pill {{ 'p-terverifikasi' if item.aid2.status_verifikasi=='diterima' else ('p-ditolak' if item.aid2.status_verifikasi=='ditolak' else 'p-menunggu') }}" style="font-size:10px;padding:1px 6px">
+            {{ item.aid2.status_verifikasi|stat }}
+          </span>
+        </td>
+        <td style="font-size:12px">
+          <div>&bull; Selisih waktu: <b>{{ item.bukti.selisih_hari }} hari</b> (&le; 7 hari)</div>
+          <div>&bull; Kecocokan KK: <span class="chip {{ 'red' if item.bukti.tingkat_keyakinan_keluarga=='indikasi_kuat' else 'amber' }}">{{ item.bukti.tingkat_keyakinan_keluarga|replace('_', ' ')|capitalize }}</span></div>
+          <small style="color:var(--mute)">{{ item.bukti.alasan_keluarga }}</small>
+        </td>
+        <td style="white-space:nowrap">
+          <a class="btn sec" style="padding:4px 8px;font-size:11px" href="/laporan/{{ item.rep1.id }}">Cek {{ item.rep1.id }}</a>
+          <a class="btn sec" style="padding:4px 8px;font-size:11px" href="/laporan/{{ item.rep2.id }}">Cek {{ item.rep2.id }}</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+</details>
+{% endif %}
+<div class="card">
+  <div class="tabs" style="margin-bottom:12px">
+    <a class="btn {{ '' if aid_filter=='semua' else 'sec' }}" href="/admin/pemantauan-bantuan?tab=verifikasi&status_verifikasi=semua">Semua</a>
+    <a class="btn {{ '' if aid_filter=='menunggu_verifikasi' else 'sec' }}" href="/admin/pemantauan-bantuan?tab=verifikasi&status_verifikasi=menunggu_verifikasi">Menunggu ({{ summary.total_bantuan_menunggu or 0 }})</a>
+    <a class="btn {{ '' if aid_filter=='diterima' else 'sec' }}" href="/admin/pemantauan-bantuan?tab=verifikasi&status_verifikasi=diterima">Diterima ({{ summary.total_bantuan_terkonfirmasi or 0 }})</a>
+    <a class="btn {{ '' if aid_filter=='ditolak' else 'sec' }}" href="/admin/pemantauan-bantuan?tab=verifikasi&status_verifikasi=ditolak">Ditolak ({{ summary.total_bantuan_ditolak or 0 }})</a>
+  </div>
+  <table>
+    <thead><tr><th>Penerima</th><th>Wilayah</th><th>Bantuan</th><th>Sumber</th><th>Status</th><th>Aksi</th></tr></thead>
+    <tbody>
+      {% for aid in aid_records %}
+      <tr>
+        <td><a href="/laporan/{{ aid.report_id }}"><b>{{ aid.report_id }}</b></a><br>{{ aid.report_nama }}<br><small class="sub">{{ aid.report_nik|mask_nik }}</small></td>
+        <td style="font-size:12px">{{ aid.wilayah }}</td>
+        <td><b>{{ aid.jenis_bantuan|jenis_lbl }}</b>{% if aid.jumlah %}<div style="font-size:12px">{{ aid.jumlah }}</div>{% endif %}<small class="sub">{{ aid.tanggal_diterima or '-' }}</small></td>
+        <td style="font-size:12px"><b>{{ aid.sumber|sumber_lbl }}</b>{% if aid.keterangan %}<div class="mini">{{ aid.keterangan }}</div>{% endif %}<div class="mini">Dicatat oleh: {{ aid.asal_data|replace('Organisasi: ','')|replace('Petugas: ','') }} ({{ 'organisasi' if aid.asal_peran == 'organisasi' or aid.org_id else 'petugas' }})</div></td>
+        <td>{% if aid.status_verifikasi == 'diterima' %}<span class="pill p-terverifikasi">Diterima</span>{% elif aid.status_verifikasi == 'ditolak' %}<span class="pill p-ditolak">Ditolak</span>{% else %}<span class="pill p-menunggu">Menunggu</span>{% endif %}
+          {% if aid.diverifikasi_oleh and aid.status_verifikasi != 'menunggu_verifikasi' %}<div class="mini">oleh {{ aid.diverifikasi_oleh }}</div>{% endif %}</td>
+        <td style="white-space:nowrap"><div style="display:flex;gap:4px">
+          {% if aid.status_verifikasi != 'diterima' %}<form method="post" action="/admin/bantuan/{{ aid.id }}/verifikasi"><input type="hidden" name="status_verifikasi" value="diterima"><button class="btn-sm" style="background:#dcfce7;color:#166534;border-color:#86efac" onclick="return confirm('Konfirmasi bantuan #{{ aid.id }} sebagai Diterima?')">Terima</button></form>{% endif %}
+          {% if aid.status_verifikasi != 'ditolak' %}<form method="post" action="/admin/bantuan/{{ aid.id }}/verifikasi"><input type="hidden" name="status_verifikasi" value="ditolak"><button class="btn-sm danger" onclick="return confirm('Tolak catatan bantuan #{{ aid.id }}?')">Tolak</button></form>{% endif %}
+        </div></td>
       </tr>
       {% else %}
-      <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--mute)">Belum ada catatan bantuan yang terdaftar.</td></tr>
+      <tr><td colspan="6" style="text-align:center;padding:24px;color:var(--mute)">Tidak ada catatan bantuan pada filter ini.</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
+{% endif %}
 {% endblock %}

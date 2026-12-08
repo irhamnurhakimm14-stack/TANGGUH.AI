@@ -6,7 +6,7 @@
 <div>
 {% if is_logged_in %}
 <span style="font-size:13px">
-  <b>{{ user_nama }}</b> <span class="pill {{ 'p-admin' if user_role=='admin' else 'p-petugas' }}">{{ user_role|upper }}</span>
+  <b>{{ user_nama }}</b> <span class="pill {{ 'p-admin' if user_role=='admin' else ('p-org' if user_role=='organisasi' else 'p-petugas') }}">{{ user_role|upper }}</span>
   <a href="/ganti-password" style="margin-left:10px;font-size:12px;color:var(--mute);text-decoration:none">Ganti Sandi</a>
   <a href="/logout" style="margin-left:10px;font-size:12px;color:var(--err);text-decoration:none;font-weight:600">Keluar</a>
 </span>
@@ -24,26 +24,27 @@
 <a href="/petugas/dashboard" class="{{ 'on' if p.startswith('/petugas') }}">Dashboard Petugas</a>
 <a href="/bantuan" class="{{ 'on' if p.startswith('/bantuan') }}">Pemantauan Bantuan</a>
 <a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
-<a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
 <a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
+<a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
 <a href="/ringkasan" class="{{ 'on' if p=='/ringkasan' }}">Ringkasan AI</a>
 {% elif user_role == 'admin' %}
 <a href="/admin/dashboard" class="{{ 'on' if p=='/admin/dashboard' }}">Dashboard Admin</a>
 <a href="/admin/pemantauan-bantuan" class="{{ 'on' if p.startswith('/admin/pemantauan-bantuan') }}">Pemantauan Bantuan</a>
 <a href="/admin/organisasi" class="{{ 'on' if p.startswith('/admin/organisasi') }}">Kelola Organisasi</a>
 <a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
-<a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
 <a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
+<a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
 <a href="/ringkasan" class="{{ 'on' if p=='/ringkasan' }}">Ringkasan AI</a>
 {% elif user_role == 'organisasi' %}
 <a href="/bantuan" class="{{ 'on' if p.startswith('/bantuan') }}">Pemantauan Bantuan</a>
 <a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
-<a href="/organisasi/laporan" class="{{ 'on' if p.startswith('/organisasi/laporan') or p.startswith('/laporan/T') }}">Laporan Saya</a>
 <a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
+<a href="/organisasi/laporan" class="{{ 'on' if p.startswith('/organisasi/laporan') or p.startswith('/laporan/T') }}">Laporan Saya</a>
+<a href="/ringkasan" class="{{ 'on' if p=='/ringkasan' }}">Ringkasan AI</a>
 {% else %}
 <a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
-<a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
 <a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
+<a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
 <a href="/ringkasan" class="{{ 'on' if p=='/ringkasan' }}">Ringkasan AI</a>
 {% endif %}
 <a href="/panduan" class="{{ 'on' if p=='/panduan' }}">Panduan</a>

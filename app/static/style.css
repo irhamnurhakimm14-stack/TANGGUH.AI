@@ -68,3 +68,22 @@ tr.row-alert td:first-child{border-left:5px solid #dc2626}tr.row-alert{backgroun
 .badge-petugas{background:#e0e7ff;color:#3730a3}
 .badge-admin{background:#ede9fe;color:#6b21a8}
 
+
+/* --- Filter & tab bantuan, ringkasan AI --- */
+.filter-row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}.filter-row label{flex:1 1 150px;font-size:12px;font-weight:600;color:var(--mute);margin:0}
+.filter-row select{margin-top:4px;width:100%}.filter-note{margin-top:8px;font-size:12px;color:var(--mute)}
+.subtabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px;border-bottom:1px solid var(--line)}
+.subtabs a{padding:8px 14px;text-decoration:none;color:var(--mute);font-weight:600;font-size:14px;border-bottom:3px solid transparent;margin-bottom:-1px}
+.subtabs a.on{color:var(--teal);border-bottom-color:var(--teal)}.subtabs a .n{display:inline-block;margin-left:5px;padding:0 7px;border-radius:99px;background:#e5e7eb;font-size:11px;color:#374151}
+.subtabs a .n.hot{background:#fee2e2;color:#b91c1c}
+.callout{border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:14px;display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.callout.red{background:#fef2f2;border:1px solid #fecaca;color:#7f1d1d}.callout.amber{background:#fffbeb;border:1px solid #fde68a;color:#78350f}.callout.ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#14532d}
+.stackbar{display:flex;height:10px;border-radius:99px;overflow:hidden;background:#e5e7eb;min-width:120px}
+.stackbar i{display:block;height:100%}.k-ringan{background:#60a5fa}.k-sedang{background:#fbbf24}.k-berat{background:#f97316}.k-hanyut{background:#b91c1c}.k-none{background:#9ca3af}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:6px 0 10px}.legend b{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.sorot{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}
+.sorot div{background:#f8fbfa;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}.sorot b{display:block;font-size:12px;color:var(--mute);font-weight:600;margin-bottom:2px}
+details.rumah summary{cursor:pointer;font-weight:600;list-style:none}details.rumah summary::-webkit-details-marker{display:none}
+details.rumah summary:before{content:"▸ ";color:var(--mute)}details.rumah[open] summary:before{content:"▾ "}
+.mini{font-size:12px;color:var(--mute)}
+.p-org{background:#e0e7ff;color:#3730a3}

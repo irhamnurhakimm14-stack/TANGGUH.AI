@@ -1,6 +1,9 @@
 """Verified aggregates -> Gemini JSON plan -> deterministic Indonesian summary."""
+import base64
 import json
+import math
 import os
+import time
 from collections import Counter
 import requests
 from . import config
@@ -138,3 +141,212 @@ def build_view(facts, wilayah_stats=None, order=None):
     if wilayah_stats is not None:
         sorot.append(("Wilayah belum dibantu", f"{len(belum)} wilayah belum menerima bantuan terkonfirmasi" if belum else "Semua wilayah sudah menerima bantuan"))
     return {"rows": rows, "sorot": sorot, "kat": [{"k": k, "label": KAT_LABEL[k], "n": cats[k], "pct": round(cats[k]*100/total, 1)} for k in KAT_LABEL]}
+
+
+# --- Gemini Vision: rekomendasi visual awal, bukan keputusan final.
+MEDIC_MODEL_LABEL = "Gemini Vision · referensi severity MEDIC"
+MEDIC_TO_TANGGUH = {"mild": "sedang", "severe": "berat"}
+
+
+def _vision_failure(note):
+    return {
+        "status": "error", "label": None, "confidence": None,
+        "probs": {}, "classes": list(MEDIC_TO_TANGGUH.values()),
+        "model_name": MEDIC_MODEL_LABEL, "note": note,
+    }
+
+
+def _normalise_vision_result(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Hasil visual bukan objek JSON.")
+
+    severity = str(payload.get("damage_severity", "")).strip().lower()
+    allowed = {"little_or_none", "mild", "severe", "uncertain", "not_applicable"}
+    if severity not in allowed:
+        raise ValueError("Label severity visual tidak dikenal.")
+
+    relevant = payload.get("relevant_structure_visible")
+    if type(relevant) is not bool:
+        raise ValueError("Status relevansi visual tidak valid.")
+
+    confidence = payload.get("confidence")
+    if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not math.isfinite(float(confidence)) or not 0 <= float(confidence) <= 1):
+        raise ValueError("Skor keyakinan visual tidak valid.")
+    confidence = float(confidence)
+
+    evidence = payload.get("visual_evidence", [])
+    if not isinstance(evidence, list):
+        evidence = []
+    evidence = [
+        "".join(ch for ch in item.strip() if ch.isprintable())[:140]
+        for item in evidence if isinstance(item, str) and item.strip()
+    ][:3]
+
+    raw_note = payload.get("note")
+    note = raw_note.strip() if isinstance(raw_note, str) else ""
+
+    if not relevant or severity in {"little_or_none", "uncertain", "not_applicable"}:
+        if not note:
+            note = (
+                "Foto belum memberikan bukti kerusakan bangunan/infrastruktur yang cukup jelas; "
+                "perlu pemeriksaan manual."
+            )
+        if severity == "little_or_none":
+            note += (
+                " Label MEDIC little_or_none tidak otomatis disamakan dengan Rusak Ringan."
+            )
+        if evidence:
+            note += " Bukti visual: " + "; ".join(evidence)
+        return {
+            "status": "tidak_yakin", "label": None, "confidence": confidence,
+            "probs": {}, "classes": list(MEDIC_TO_TANGGUH.values()),
+            "model_name": MEDIC_MODEL_LABEL, "note": note[:650],
+        }
+
+    label = MEDIC_TO_TANGGUH[severity]
+    if severity == "mild":
+        mapping = "MEDIC mild dipetakan secara perkiraan ke rekomendasi Rusak Sedang"
+    else:
+        mapping = "MEDIC severe dipetakan secara perkiraan ke rekomendasi Rusak Berat"
+    note_parts = [
+        mapping + "; pemetaan MEDIC bukan standar penilaian resmi Indonesia."
+    ]
+    if evidence:
+        note_parts.append("Bukti visual: " + "; ".join(evidence))
+    if note:
+        note_parts.append(note)
+    note_parts.append("Keputusan akhir tetap ditetapkan oleh petugas/admin.")
+    status = "ok" if confidence >= 0.60 else "tidak_yakin"
+    if status == "tidak_yakin":
+        note_parts.append("Keyakinan estimatif di bawah 60%; wajib diperiksa manual.")
+
+    return {
+        "status": status, "label": label, "confidence": confidence,
+        "probs": {}, "classes": list(MEDIC_TO_TANGGUH.values()),
+        "model_name": MEDIC_MODEL_LABEL, "note": " ".join(note_parts)[:650],
+    }
+
+
+def _vision_error_note(response):
+    status = response.status_code if response is not None else None
+    if status == 401:
+        return "Autentikasi Gemini gagal (HTTP 401). Periksa konfigurasi API Key Production."
+    if status == 403:
+        return "Akses Gemini ditolak (HTTP 403). Periksa status API Key, izin model, dan pembatasan API."
+    if status == 429:
+        return "Kuota atau batas permintaan Gemini tercapai (HTTP 429). Coba lagi setelah jeda."
+    if status == 503:
+        return "Gemini sedang sibuk atau kapasitas model tidak tersedia (HTTP 503). Coba analisis ulang."
+    if status in (500, 502, 504):
+        return f"Layanan Gemini mengalami gangguan sementara (HTTP {status}). Coba analisis ulang."
+    return f"Analisis Gemini gagal diproses (HTTP {status or 'unknown'}). Foto tetap dapat diperiksa manual."
+
+
+def analyze_damage_images(image_bytes_list):
+    """Analisis 1–4 foto sekaligus; hanya byte foto yang dikirim, tanpa identitas/lokasi."""
+    images = list(image_bytes_list or [])
+    if not images:
+        return []
+    if len(images) > 4:
+        return [_vision_failure("Maksimal empat foto dapat dianalisis dalam satu laporan.") for _ in images]
+    if not config.GEMINI_API_KEY:
+        return [{
+            "status": "model_tidak_tersedia", "label": None, "confidence": None,
+            "probs": {}, "classes": [], "model_name": MEDIC_MODEL_LABEL,
+            "note": "GEMINI_API_KEY belum tersedia pada environment server.",
+        } for _ in images]
+
+    for data in images:
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            return [_vision_failure("Foto tidak dapat dibaca untuk analisis visual.") for _ in images]
+        if len(data) > 3 * 1024 * 1024:
+            return [_vision_failure("Foto melebihi batas aman analisis visual (3 MB).") for _ in images]
+
+    prompt = (
+        "Anda membantu asesmen visual pascabencana. Nilai hanya kerusakan yang benar-benar tampak "
+        "pada bangunan atau infrastruktur permanen. Jangan mengarang kerusakan. Untuk setiap foto "
+        "yang ditandai FOTO 1, FOTO 2, dan seterusnya, kembalikan satu hasil sesuai urutan. "
+        "Gunakan taksonomi severity MEDIC: little_or_none, mild, severe, uncertain, not_applicable. "
+        "Jika foto bukan bangunan/infrastruktur, tidak relevan, kabur, atau bukti tidak cukup, "
+        "gunakan not_applicable atau uncertain serta relevant_structure_visible=false. "
+        "Kembalikan JSON saja dengan skema: "
+        '{"results":[{"index":0,"damage_severity":"little_or_none|mild|severe|uncertain|not_applicable",'
+        '"relevant_structure_visible":true,"confidence":0.0,'
+        '"visual_evidence":["bukti visual singkat"],"note":"catatan singkat"}]}. '
+        "Jumlah hasil harus sama dengan jumlah foto dan index harus berurutan mulai dari 0. "
+        "Confidence adalah estimasi model, bukan probabilitas terkalibrasi. Nilai foto saja; "
+        "jangan meminta atau menyimpulkan identitas maupun lokasi."
+    )
+
+    parts = [{"text": prompt}]
+    for index, data in enumerate(images):
+        parts.append({"text": f"FOTO {index + 1}"})
+        parts.append({
+            "inline_data": {
+                "mime_type": "image/jpeg",
+                "data": base64.b64encode(bytes(data)).decode("ascii"),
+            }
+        })
+
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{config.GEMINI_MODEL}:generateContent"
+    )
+    body = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 1200,
+        },
+    }
+
+    response = None
+    for attempt in range(3):
+        try:
+            response = requests.post(
+                url,
+                headers={"x-goog-api-key": config.GEMINI_API_KEY},
+                json=body,
+                timeout=24,
+            )
+            if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            response.raise_for_status()
+            raw = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+            if not isinstance(raw, str) or len(raw) > 12000:
+                raise ValueError("Respons Gemini tidak valid atau terlalu besar.")
+            payload = json.loads(raw.strip())
+            results = payload.get("results") if isinstance(payload, dict) else None
+            if not isinstance(results, list) or len(results) != len(images):
+                raise ValueError("Jumlah hasil Gemini tidak sesuai jumlah foto.")
+            output = []
+            for index, item in enumerate(results):
+                if not isinstance(item, dict) or item.get("index") != index:
+                    raise ValueError("Urutan hasil Gemini tidak sesuai.")
+                output.append(_normalise_vision_result(item))
+            return output
+        except requests.HTTPError:
+            if response is not None and response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            note = _vision_error_note(response)
+            return [_vision_failure(note) for _ in images]
+        except requests.RequestException:
+            if attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            return [_vision_failure("Koneksi ke Gemini gagal. Coba analisis ulang.") for _ in images]
+        except Exception as exc:
+            return [_vision_failure(
+                f"Respons Gemini tidak dapat diproses ({type(exc).__name__}). Foto tetap dapat diperiksa manual."
+            ) for _ in images]
+
+    return [_vision_failure(_vision_error_note(response)) for _ in images]
+
+
+def analyze_damage_image(image_bytes, mime_type="image/jpeg"):
+    """Kompatibilitas untuk pemanggilan satu foto."""
+    return analyze_damage_images([image_bytes])[0]

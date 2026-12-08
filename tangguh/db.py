@@ -49,6 +49,33 @@ CREATE TABLE IF NOT EXISTS users (
   nama_lengkap TEXT,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS aid_distributions (
+  id TEXT PRIMARY KEY,
+  sumber TEXT NOT NULL,
+  nama_sumber TEXT NOT NULL,
+  jenis_bantuan TEXT NOT NULL,
+  jumlah REAL NOT NULL,
+  satuan TEXT NOT NULL,
+  provinsi TEXT NOT NULL,
+  kabupaten TEXT NOT NULL,
+  kecamatan TEXT,
+  desa TEXT,
+  tanggal_penyaluran TEXT NOT NULL,
+  status_penyaluran TEXT NOT NULL DEFAULT 'direncanakan',
+  catatan TEXT,
+  status_verifikasi TEXT NOT NULL DEFAULT 'menunggu',
+  dibuat_oleh TEXT,
+  diverifikasi_oleh TEXT,
+  catatan_verifikasi TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  verified_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_aid_distributions_date
+  ON aid_distributions (tanggal_penyaluran, created_at);
+CREATE INDEX IF NOT EXISTS idx_aid_distributions_verification
+  ON aid_distributions (status_verifikasi);
 """
 
 
@@ -398,6 +425,67 @@ def delete_report_admin(rid: str) -> bool:
     with connect() as con:
         con.execute("DELETE FROM reports WHERE id=?", (rid,))
         return True
+
+
+
+def create_aid_distribution(data: dict, created_by: str) -> str:
+    """Simpan catatan bantuan baru; semua catatan wajib diverifikasi admin."""
+    aid_id = "BANT-" + uuid.uuid4().hex[:10].upper()
+    now = datetime.now().isoformat(timespec="seconds")
+    with connect() as con:
+        con.execute(
+            """INSERT INTO aid_distributions
+               (id, sumber, nama_sumber, jenis_bantuan, jumlah, satuan,
+                provinsi, kabupaten, kecamatan, desa, tanggal_penyaluran,
+                status_penyaluran, catatan, status_verifikasi, dibuat_oleh,
+                created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'menunggu',?,?,?)""",
+            (aid_id, data["sumber"], data["nama_sumber"], data["jenis_bantuan"],
+             data["jumlah"], data["satuan"], data["provinsi"], data["kabupaten"],
+             data.get("kecamatan", ""), data.get("desa", ""),
+             data["tanggal_penyaluran"], data["status_penyaluran"],
+             data.get("catatan", ""), created_by, now, now),
+        )
+    return aid_id
+
+
+def list_aid_distributions() -> list[dict]:
+    """Ambil catatan bantuan terbaru dari PostgreSQL atau SQLite."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT * FROM aid_distributions ORDER BY tanggal_penyaluran DESC, created_at DESC"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def review_aid_distribution(aid_id: str, decision: str, admin_name: str, note: str = "") -> bool:
+    """Verifikasi atau tolak catatan bantuan oleh administrator."""
+    if decision not in ("terverifikasi", "ditolak"):
+        return False
+    now = datetime.now().isoformat(timespec="seconds")
+    with connect() as con:
+        result = con.execute(
+            """UPDATE aid_distributions
+               SET status_verifikasi=?, diverifikasi_oleh=?, catatan_verifikasi=?,
+                   verified_at=?, updated_at=?
+               WHERE id=? AND status_verifikasi='menunggu'""",
+            (decision, admin_name, note, now, now, aid_id),
+        )
+        return result.rowcount > 0
+
+
+def update_aid_distribution_status(aid_id: str, status: str) -> bool:
+    """Perbarui progres penyaluran hanya pada catatan yang sudah diverifikasi admin."""
+    if status not in ("direncanakan", "dalam_proses", "selesai"):
+        return False
+    now = datetime.now().isoformat(timespec="seconds")
+    with connect() as con:
+        result = con.execute(
+            """UPDATE aid_distributions SET status_penyaluran=?, updated_at=?
+               WHERE id=? AND status_verifikasi='terverifikasi'""",
+            (status, now, aid_id),
+        )
+        return result.rowcount > 0
 
 
 def _row(r) -> dict:

@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}Monitoring Bantuan - TANGGUH.AI{% endblock %}
+{% block body %}
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+  <div>
+    <h1 style="margin:0 0 4px">Monitoring Bantuan</h1>
+    <p class="sub" style="margin:0">Pencatatan dan pemantauan penyaluran bantuan dari pemerintah maupun pihak non-pemerintah.</p>
+  </div>
+  <a class="btn sec" href="#form-bantuan">+ Catat Bantuan</a>
+</div>
+
+<div class="notice-box warn">
+  Setiap catatan baru berstatus <b>Menunggu Verifikasi</b>. Data baru masuk ke rekap bantuan terverifikasi setelah diperiksa dan disetujui Administrator.
+</div>
+
+<div class="grid3" style="grid-template-columns:repeat(5,minmax(0,1fr));margin:14px 0">
+  <div class="card stat"><b>{{ stats.total }}</b><span>Total Catatan</span></div>
+  <div class="card stat"><b>{{ stats.menunggu }}</b><span>Menunggu Verifikasi</span></div>
+  <div class="card stat"><b>{{ stats.terverifikasi }}</b><span>Terverifikasi</span></div>
+  <div class="card stat"><b>{{ stats.selesai }}</b><span>Penyaluran Selesai</span></div>
+  <div class="card stat"><b>{{ stats.ditolak }}</b><span>Ditolak</span></div>
+</div>
+
+<div class="card aid-form" id="form-bantuan">
+  <h2 style="font-size:17px;margin:0 0 4px">Catat Bantuan Baru</h2>
+  <p class="aid-sub">Petugas dan Administrator dapat memasukkan catatan bantuan. Catatan akan menunggu verifikasi Administrator.</p>
+  <form method="post" action="{{ url_for('monitoring_bantuan') }}">
+    <div class="aid-grid">
+      <div>
+        <label for="sumber">Sumber Bantuan *</label>
+        <select id="sumber" name="sumber" required>
+          <option value="">Pilih sumber</option>
+          <option value="pemerintah" {% if form_data.get('sumber') == 'pemerintah' %}selected{% endif %}>Pemerintah</option>
+          <option value="non_pemerintah" {% if form_data.get('sumber') == 'non_pemerintah' %}selected{% endif %}>Non-Pemerintah / Relawan / Organisasi</option>
+        </select>
+      </div>
+      <div>
+        <label for="nama_sumber">Nama Instansi / Organisasi *</label>
+        <input id="nama_sumber" name="nama_sumber" maxlength="120" required value="{{ form_data.get('nama_sumber','') }}" placeholder="Contoh: BPBD Kabupaten Solok">
+      </div>
+      <div>
+        <label for="jenis_bantuan">Jenis Bantuan *</label>
+        <select id="jenis_bantuan" name="jenis_bantuan" required>
+          <option value="">Pilih jenis bantuan</option>
+          {% for value, label in [('logistik_pangan','Logistik / Pangan'),('air_bersih','Air Bersih'),('obat_obatan','Obat-obatan'),('pakaian_perlengkapan','Pakaian / Perlengkapan'),('bahan_bangunan','Bahan Bangunan'),('dana_tunai','Dana Tunai'),('layanan_evakuasi','Layanan / Evakuasi'),('lainnya','Lainnya')] %}
+          <option value="{{ value }}" {% if form_data.get('jenis_bantuan') == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="aid-grid" style="grid-template-columns:1fr 1fr;gap:10px">
+        <div>
+          <label for="jumlah">Jumlah *</label>
+          <input id="jumlah" name="jumlah" type="number" min="0.01" step="0.01" required value="{{ form_data.get('jumlah_raw','') }}" placeholder="Contoh: 100">
+        </div>
+        <div>
+          <label for="satuan">Satuan *</label>
+          <select id="satuan" name="satuan" required>
+            {% for value, label in [('paket','Paket'),('unit','Unit'),('kg','Kg'),('liter','Liter'),('rupiah','Rupiah'),('orang','Orang'),('lainnya','Lainnya')] %}
+            <option value="{{ value }}" {% if form_data.get('satuan') == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div>
+        <label for="tanggal_penyaluran">Tanggal Rencana / Penyaluran *</label>
+        <input id="tanggal_penyaluran" name="tanggal_penyaluran" type="date" required value="{{ form_data.get('tanggal_penyaluran', today) }}">
+      </div>
+      <div>
+        <label for="status_penyaluran">Status Penyaluran *</label>
+        <select id="status_penyaluran" name="status_penyaluran" required>
+          <option value="direncanakan" {% if form_data.get('status_penyaluran','direncanakan') == 'direncanakan' %}selected{% endif %}>Direncanakan</option>
+          <option value="dalam_proses" {% if form_data.get('status_penyaluran') == 'dalam_proses' %}selected{% endif %}>Dalam Proses</option>
+          <option value="selesai" {% if form_data.get('status_penyaluran') == 'selesai' %}selected{% endif %}>Selesai Disalurkan</option>
+        </select>
+      </div>
+      <div>
+        <label for="provinsi">Provinsi *</label>
+        <input id="provinsi" name="provinsi" maxlength="100" required value="{{ form_data.get('provinsi','') }}" placeholder="Contoh: Sumatera Barat">
+      </div>
+      <div>
+        <label for="kabupaten">Kabupaten / Kota *</label>
+        <input id="kabupaten" name="kabupaten" maxlength="100" required value="{{ form_data.get('kabupaten','') }}" placeholder="Contoh: Kabupaten Solok">
+      </div>
+      <div>
+        <label for="kecamatan">Kecamatan</label>
+        <input id="kecamatan" name="kecamatan" maxlength="100" value="{{ form_data.get('kecamatan','') }}">
+      </div>
+      <div>
+        <label for="desa">Desa / Kelurahan</label>
+        <input id="desa" name="desa" maxlength="100" value="{{ form_data.get('desa','') }}">
+      </div>
+      <div class="full">
+        <label for="catatan">Catatan Tambahan</label>
+        <textarea id="catatan" name="catatan" maxlength="1000" placeholder="Keterangan jumlah penerima, titik penyaluran, atau informasi pendukung lainnya">{{ form_data.get('catatan','') }}</textarea>
+      </div>
+    </div>
+    <div class="btns-form">
+      <button class="btn" type="submit">Simpan Catatan Bantuan</button>
+    </div>
+  </form>
+</div>
+
+<div class="tabs">
+  <a class="btn {{ '' if status_filter=='semua' else 'sec' }}" href="{{ url_for('monitoring_bantuan') }}">Semua ({{ stats.total }})</a>
+  <a class="btn {{ '' if status_filter=='menunggu' else 'sec' }}" href="{{ url_for('monitoring_bantuan', status='menunggu') }}">Menunggu ({{ stats.menunggu }})</a>
+  <a class="btn {{ '' if status_filter=='terverifikasi' else 'sec' }}" href="{{ url_for('monitoring_bantuan', status='terverifikasi') }}">Terverifikasi ({{ stats.terverifikasi }})</a>
+  <a class="btn {{ '' if status_filter=='ditolak' else 'sec' }}" href="{{ url_for('monitoring_bantuan', status='ditolak') }}">Ditolak ({{ stats.ditolak }})</a>
+</div>
+
+<div class="card">
+  <h2 style="font-size:17px;margin:0 0 12px">Daftar Penyaluran Bantuan</h2>
+  <div class="aid-table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID / Tanggal</th><th>Sumber Bantuan</th><th>Jenis &amp; Jumlah</th>
+          <th>Lokasi Penyaluran</th><th>Status Penyaluran</th><th>Verifikasi Admin</th><th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in records %}
+        <tr>
+          <td><b>{{ r.id }}</b><br><span class="aid-sub">{{ r.tanggal_penyaluran }}</span></td>
+          <td><b>{{ r.nama_sumber }}</b><br><span class="aid-sub">{{ 'Pemerintah' if r.sumber == 'pemerintah' else 'Non-Pemerintah' }}</span></td>
+          <td>
+            <b>{{ {'logistik_pangan':'Logistik / Pangan','air_bersih':'Air Bersih','obat_obatan':'Obat-obatan','pakaian_perlengkapan':'Pakaian / Perlengkapan','bahan_bangunan':'Bahan Bangunan','dana_tunai':'Dana Tunai','layanan_evakuasi':'Layanan / Evakuasi','lainnya':'Lainnya'}.get(r.jenis_bantuan, r.jenis_bantuan) }}</b><br>
+            <span class="aid-sub">{{ '{:,.2f}'.format(r.jumlah).rstrip('0').rstrip('.') }} {{ r.satuan }}</span>
+          </td>
+          <td>{{ r.desa }}{% if r.kecamatan %}, {{ r.kecamatan }}{% endif %}<br>{{ r.kabupaten }}, {{ r.provinsi }}{% if r.catatan %}<div class="aid-sub" title="{{ r.catatan }}">{{ r.catatan }}</div>{% endif %}</td>
+          <td>
+            <span class="pill {{ 'p-direncanakan' if r.status_penyaluran == 'direncanakan' else ('p-dalam_proses' if r.status_penyaluran == 'dalam_proses' else 'p-selesai') }}">
+              {{ {'direncanakan':'Direncanakan','dalam_proses':'Dalam Proses','selesai':'Selesai Disalurkan'}.get(r.status_penyaluran, r.status_penyaluran) }}
+            </span>
+          </td>
+          <td>
+            {% if r.status_verifikasi == 'menunggu' %}
+            <span class="pill p-menunggu">Menunggu</span><div class="aid-sub">Diajukan oleh {{ r.dibuat_oleh }}</div>
+            {% elif r.status_verifikasi == 'terverifikasi' %}
+            <span class="pill p-terverifikasi">Terverifikasi</span><div class="aid-sub">{{ r.diverifikasi_oleh }}</div>
+            {% else %}
+            <span class="pill p-ditolak">Ditolak</span><div class="aid-sub">{{ r.diverifikasi_oleh }}</div>
+            {% if r.catatan_verifikasi %}<div class="aid-sub">{{ r.catatan_verifikasi }}</div>{% endif %}
+            {% endif %}
+          </td>
+          <td>
+            {% if user_role == 'admin' and r.status_verifikasi == 'menunggu' %}
+            <form method="post" action="{{ url_for('verify_aid_distribution', aid_id=r.id) }}">
+              <textarea name="catatan_verifikasi" maxlength="1000" placeholder="Catatan verifikasi (opsional)"></textarea>
+              <div class="aid-actions">
+                <button class="btn" type="submit" name="keputusan" value="terverifikasi">Setujui</button>
+                <button class="btn danger" type="submit" name="keputusan" value="ditolak">Tolak</button>
+              </div>
+            </form>
+            {% elif r.status_verifikasi == 'terverifikasi' %}
+            <form class="aid-status-form" method="post" action="{{ url_for('update_aid_status', aid_id=r.id) }}">
+              <select name="status_penyaluran" aria-label="Ubah status penyaluran">
+                <option value="direncanakan" {% if r.status_penyaluran == 'direncanakan' %}selected{% endif %}>Direncanakan</option>
+                <option value="dalam_proses" {% if r.status_penyaluran == 'dalam_proses' %}selected{% endif %}>Dalam Proses</option>
+                <option value="selesai" {% if r.status_penyaluran == 'selesai' %}selected{% endif %}>Selesai</option>
+              </select>
+              <button class="btn sec" type="submit">Perbarui</button>
+            </form>
+            {% else %}<span class="aid-sub">-</span>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="text-align:center;padding:24px;color:var(--mute)">Belum ada catatan bantuan untuk filter ini.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

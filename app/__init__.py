@@ -3,6 +3,8 @@ import sys
 import os
 import time
 import uuid
+import math
+from datetime import date
 from io import BytesIO
 from urllib.parse import urlsplit
 from functools import wraps
@@ -446,6 +448,133 @@ def create_app():
 
         return render_template("admin_dashboard.html", rows=rows, tab=tab, c=c,
                                refs=refs, urgent=urgent, dups=dups)
+
+    # ---------------------------------------------------------- Monitoring Bantuan
+    AID_SOURCES = {"pemerintah", "non_pemerintah"}
+    AID_TYPES = {
+        "logistik_pangan", "air_bersih", "obat_obatan", "pakaian_perlengkapan",
+        "bahan_bangunan", "dana_tunai", "layanan_evakuasi", "lainnya",
+    }
+    AID_UNITS = {"paket", "unit", "kg", "liter", "rupiah", "orang", "lainnya"}
+    AID_STATUSES = {"direncanakan", "dalam_proses", "selesai"}
+    AID_FILTERS = {"semua", "menunggu", "terverifikasi", "ditolak"}
+
+    def _render_aid_monitoring(form_data=None, status_filter=None, status_code=200):
+        all_records = db.list_aid_distributions()
+        stats = {
+            "total": len(all_records),
+            "menunggu": sum(1 for r in all_records if r["status_verifikasi"] == "menunggu"),
+            "terverifikasi": sum(1 for r in all_records if r["status_verifikasi"] == "terverifikasi"),
+            "ditolak": sum(1 for r in all_records if r["status_verifikasi"] == "ditolak"),
+            "selesai": sum(1 for r in all_records
+                           if r["status_verifikasi"] == "terverifikasi"
+                           and r["status_penyaluran"] == "selesai"),
+        }
+        selected = status_filter or request.args.get("status", "semua")
+        if selected not in AID_FILTERS:
+            selected = "semua"
+        records = all_records if selected == "semua" else [
+            r for r in all_records if r["status_verifikasi"] == selected
+        ]
+        return render_template(
+            "monitoring_bantuan.html",
+            records=records, stats=stats, status_filter=selected,
+            today=date.today().isoformat(), form_data=form_data or {},
+        ), status_code
+
+    @app.route("/monitoring-bantuan", methods=["GET", "POST"])
+    @role_required("petugas", "admin")
+    def monitoring_bantuan():
+        if request.method == "POST":
+            data = {
+                "sumber": (request.form.get("sumber") or "").strip(),
+                "nama_sumber": (request.form.get("nama_sumber") or "").strip(),
+                "jenis_bantuan": (request.form.get("jenis_bantuan") or "").strip(),
+                "jumlah_raw": (request.form.get("jumlah") or "").strip(),
+                "satuan": (request.form.get("satuan") or "").strip(),
+                "provinsi": (request.form.get("provinsi") or "").strip(),
+                "kabupaten": (request.form.get("kabupaten") or "").strip(),
+                "kecamatan": (request.form.get("kecamatan") or "").strip(),
+                "desa": (request.form.get("desa") or "").strip(),
+                "tanggal_penyaluran": (request.form.get("tanggal_penyaluran") or "").strip(),
+                "status_penyaluran": (request.form.get("status_penyaluran") or "").strip(),
+                "catatan": (request.form.get("catatan") or "").strip(),
+            }
+            error = None
+            try:
+                jumlah = float(data["jumlah_raw"])
+                if not math.isfinite(jumlah) or jumlah <= 0 or jumlah > 1_000_000_000_000:
+                    raise ValueError
+            except ValueError:
+                jumlah = None
+                error = "Jumlah bantuan harus berupa angka lebih besar dari 0."
+            try:
+                date.fromisoformat(data["tanggal_penyaluran"])
+            except ValueError:
+                error = error or "Tanggal penyaluran tidak valid."
+
+            if data["sumber"] not in AID_SOURCES:
+                error = error or "Pilih sumber bantuan yang valid."
+            if not data["nama_sumber"] or len(data["nama_sumber"]) > 120:
+                error = error or "Nama instansi/organisasi wajib diisi (maksimal 120 karakter)."
+            if data["jenis_bantuan"] not in AID_TYPES:
+                error = error or "Pilih jenis bantuan yang valid."
+            if data["satuan"] not in AID_UNITS:
+                error = error or "Pilih satuan jumlah bantuan yang valid."
+            if not data["provinsi"] or not data["kabupaten"]:
+                error = error or "Provinsi dan kabupaten/kota wajib diisi."
+            if any(len(data[k]) > 100 for k in ("provinsi", "kabupaten", "kecamatan", "desa")):
+                error = error or "Isian wilayah maksimal 100 karakter."
+            if len(data["catatan"]) > 1000:
+                error = error or "Catatan maksimal 1.000 karakter."
+            if data["status_penyaluran"] not in AID_STATUSES:
+                error = error or "Pilih status penyaluran yang valid."
+
+            if error:
+                flash(error, "error")
+                return _render_aid_monitoring(data, status_code=400)
+
+            data["jumlah"] = jumlah
+            aid_id = db.create_aid_distribution(
+                data, session.get("nama") or session.get("username") or "pengguna"
+            )
+            flash(
+                f"Catatan bantuan {aid_id} tersimpan dan menunggu verifikasi administrator.",
+                "ok",
+            )
+            return redirect(url_for("monitoring_bantuan"))
+
+        return _render_aid_monitoring()
+
+    @app.post("/monitoring-bantuan/<aid_id>/verifikasi")
+    @role_required("admin")
+    def verify_aid_distribution(aid_id):
+        decision = (request.form.get("keputusan") or "").strip()
+        if decision not in ("terverifikasi", "ditolak"):
+            abort(400)
+        note = (request.form.get("catatan_verifikasi") or "").strip()[:1000]
+        updated = db.review_aid_distribution(
+            aid_id, decision, session.get("nama") or session.get("username") or "admin", note
+        )
+        if not updated:
+            flash("Catatan tidak ditemukan atau sudah pernah diproses.", "error")
+        else:
+            message = "diverifikasi" if decision == "terverifikasi" else "ditolak"
+            flash(f"Catatan bantuan {aid_id} berhasil {message}.", "ok")
+        return redirect(url_for("monitoring_bantuan"))
+
+    @app.post("/monitoring-bantuan/<aid_id>/status")
+    @role_required("petugas", "admin")
+    def update_aid_status(aid_id):
+        status = (request.form.get("status_penyaluran") or "").strip()
+        if status not in AID_STATUSES:
+            abort(400)
+        updated = db.update_aid_distribution_status(aid_id, status)
+        if not updated:
+            flash("Status hanya dapat diperbarui untuk bantuan yang sudah diverifikasi admin.", "error")
+        else:
+            flash(f"Progres penyaluran bantuan {aid_id} berhasil diperbarui.", "ok")
+        return redirect(url_for("monitoring_bantuan"))
 
     # ---------------------------------------------------------------- input + draft
     def _save_photo(draft):

@@ -15,6 +15,8 @@ MODEL_NAME = "MobileNetV2 CNN (dataset Solok V3)"
 DEFAULT_SIZE = 224
 DEFAULT_MEAN = (0.485, 0.456, 0.406)
 DEFAULT_STD = (0.229, 0.224, 0.225)
+# Operational review flag only; softmax scores are not calibrated probabilities.
+CONFIDENCE_MIN = 0.60
 
 
 @lru_cache(maxsize=1)
@@ -157,17 +159,22 @@ def predict_image_bytes(data: bytes | bytearray | None) -> dict:
         classes = bundle["classes"]
         label = classes[index]
         confidence = float(probabilities[index])
+        status = "ok" if confidence >= CONFIDENCE_MIN else "tidak_yakin"
+        note = (
+            "Rekomendasi awal MobileNetV2 CNN berdasarkan tiga kelas dataset Solok V3. "
+            "Skor softmax adalah tingkat keyakinan internal model, bukan probabilitas "
+            "terkalibrasi atau penetapan resmi kondisi bangunan. Verifikator tetap "
+            "menetapkan keputusan akhir."
+        )
+        if status == "tidak_yakin":
+            note += " Skor di bawah ambang tinjauan sementara 60%; foto wajib diperiksa manual."
         return {
-            "status": "ok",
+            "status": status,
             "label": label,
             "confidence": confidence,
             "probs": {name: float(value) for name, value in zip(classes, probabilities)},
             "classes": classes,
-            "note": (
-                "Rekomendasi awal MobileNetV2 CNN berdasarkan tiga kelas dataset Solok V3. "
-                "Keyakinan model bukan tingkat kepastian penilaian bangunan; verifikator "
-                "tetap menetapkan keputusan akhir."
-            ),
+            "note": note,
             "model_name": MODEL_NAME,
         }
     except Exception as exc:

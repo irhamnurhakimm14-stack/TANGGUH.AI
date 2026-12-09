@@ -11,7 +11,7 @@ Aplikasi web pendataan kerusakan rumah pascabencana (Kab. Solok) dengan tiga fun
 Alur: Input laporan → Rule-Based → CNN → **verifikasi admin** → data terverifikasi → ringkasan LLM.
 AI hanya menyarankan; keputusan akhir selalu manusia.
 
-Stack gratis: Python, Flask, SQLite (satu file, tanpa instal), Gemini API free tier, TensorFlow/Keras.
+Stack: Python, Flask, SQLite/PostgreSQL, PyTorch + Torchvision untuk pelatihan MobileNetV2, ONNX Runtime untuk inferensi CNN, dan Gemini API opsional untuk ringkasan teks.
 
 ## 1. Menjalankan (tanpa training dulu)
 
@@ -46,25 +46,30 @@ File yang dipakai:
 
 ## 3. Dataset foto + training CNN
 
+Dataset yang dipakai untuk eksperimen CNN saat ini adalah `solok_dataset_colab_v3_bersih.zip`:
+- `labels.csv` berisi 546 foto berlabel: 305 Rusak Ringan, 101 Rusak Sedang, dan 140 Rusak Berat.
+- Foto yang dipakai berada di `images_enhanced/`; file yang tidak tercantum dalam `labels.csv` tidak ikut dilatih.
+- `split_group` digunakan agar foto yang berasal dari rumah/rekaman yang sama tidak tersebar ke train, validation, dan test.
+- Catatan kualitas data: label mengikuti kategori yang tercatat pada dokumen sumber, bukan anotasi ahli independen. Resolusi median foto sekitar 199 × 131 piksel. Generalisasi ke wilayah lain perlu diuji dengan data eksternal.
+
+Pelatihan menggunakan MobileNetV2 CNN dengan transfer learning. Jalankan dari laptop/Colab GPU:
+
 ```bash
-pip install -r requirements-ml.txt            # TensorFlow (berat; boleh di Google Colab)
-python -m tangguh.ml.extract_dataset          # PDF -> data/dataset/<kelas>/*.jpg + manifest.csv
-# PERIKSA MANUAL isi data/dataset/ringan|sedang|berat: buang foto bukan rumah (mis. foto bantuan) & label janggal
-python -m tangguh.ml.train                    # -> models/damage_mobilenetv2.keras, classes.json, metrics.json
-python run.py                                 # model otomatis terpakai bila file ada di models/
+pip install -r requirements-cnn.txt
+python -m tangguh.ml.train_solok_v3 --zip solok_dataset_colab_v3_bersih.zip \
+  --epochs-head 12 --epochs-ft 15 --batch-size 16 \
+  --out-dir models/solok_v3_cnn
 ```
 
-Di Google Colab: buka `notebooks/train_colab.ipynb` (Runtime → GPU). Setelah selesai, unduh `models/` dan taruh di folder `models/` lokal.
+Atau buka `notebooks/train_solok_v3_cnn.ipynb` di Google Colab. Notebook akan meminta ZIP dataset, melatih model, mengevaluasi test set, lalu mengunduh artefak.
 
-Catatan jujur tentang datanya: dari kedua PDF hanya ± 276 foto berlabel RR/RS/RB (± 151 ringan, 55 sedang, 70 berat); kelas sedang paling sedikit.
-Akurasi akan terbatas, jadi laporkan **confusion matrix & per-kelas recall** (bukan hanya akurasi) di presentasi dan jelaskan CNN sebagai rekomendasi awal.
-Split dilakukan **per rumah** agar tidak bocor. Foto yang labelnya HANYUT/TRD tidak dipakai.
+Keluaran pelatihan meliputi `damage_mobilenetv2.onnx`, `classes.json`, `metadata.json`, `metrics.json`, confusion matrix, dan prediksi tiap foto test. Simpan artefak pada `models/solok_v3_cnn/` agar aplikasi dapat memakainya. **Jangan mencantumkan accuracy sebelum training selesai dan hasil test set tersedia.** Laporkan accuracy bersama macro-F1, recall per kelas, dan confusion matrix.
 
-## 4. Gemini gratis
+Skor softmax digunakan sebagai sinyal untuk meminta pemeriksaan manual; skor tersebut bukan probabilitas yang sudah terkalibrasi. CNN tetap hanya memberi rekomendasi awal, bukan keputusan resmi tingkat kerusakan.
 
-Buat API key di https://aistudio.google.com/apikey → isi `GEMINI_API_KEY` di `.env`.
-Nama model di `GEMINI_MODEL` bisa berubah; bila error 404, cek nama model terbaru di dokumentasi Gemini.
-Jika gagal/kuota habis, aplikasi otomatis memakai ringkasan template.
+## 4. Gemini untuk ringkasan teks (opsional)
+
+Klasifikasi foto laporan menggunakan CNN MobileNetV2, bukan Gemini Vision. Gemini masih dapat dipakai untuk menyusun urutan/ringkasan naratif dari data laporan yang sudah terverifikasi. Untuk fitur ringkasan tersebut, buat API key di https://aistudio.google.com/apikey lalu isi `GEMINI_API_KEY` di `.env`. Jika key tidak tersedia atau kuota habis, aplikasi menggunakan ringkasan template.
 
 ## 5. Tes
 
@@ -148,7 +153,7 @@ Aplikasi TANGGUH.AI telah dilengkapi konfigurasi serverless Vercel (`vercel.json
 
 Alur aman: `main` selalu bisa jalan. Tiap orang bikin branch (`git checkout -b fitur-rules`), commit kecil, push, buka Pull Request, gabungkan setelah teman cek.
 **Jangan pernah commit** `data/raw/`, `.env`, `uploads/`, atau file `.sqlite3` (sudah di `.gitignore`).
-Model `.keras` jangan di repo; simpan di Google Drive.
+Jangan commit ZIP dataset atau foto mentah. Artefak `.onnx` yang dibutuhkan deployment harus berada pada `models/solok_v3_cnn/`.
 
 ## 7. Struktur
 

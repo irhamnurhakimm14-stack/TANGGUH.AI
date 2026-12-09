@@ -453,7 +453,7 @@ def main():
         output_dict=True, zero_division=0,
     )
     matrix = confusion_matrix(
-        test["actual"], test["predicted"], labels=list(range(len(CLASSES))
+        test["actual"], test["predicted"], labels=list(range(len(CLASSES)))
     )
     print("\\nHASIL FINAL TEST SET")
     print(classification_report(

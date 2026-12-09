@@ -397,7 +397,7 @@ def main():
         zero_division=0,
     )
     matrix = confusion_matrix(
-        test_metrics["actual"], test_metrics["predicted"], labels=list(range(len(CLASSES))
+        test_metrics["actual"], test_metrics["predicted"], labels=list(range(len(CLASSES)))
     )
     print("\nHASIL TEST SET")
     print(classification_report(

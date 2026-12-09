@@ -1,3 +1,5 @@
+> **Catatan repository & deployment:** Repository ini adalah fork milik `irhamnurhakimm14-stack` dari upstream `itsnai/TANGGUH.AI`. Semua perubahan proyek dikerjakan pada fork ini, bukan upstream. Vercel Production menggunakan branch `main`; eksperimen CNN dilakukan pada `feat/cnn-solok-v3` dan diuji melalui Preview. Jangan merge atau promote ke Production tanpa persetujuan eksplisit.
+
 # TANGGUH.AI
 
 Aplikasi web pendataan kerusakan rumah pascabencana (Kab. Solok) dengan tiga fungsi AI:
@@ -16,7 +18,7 @@ Stack: Python, Flask, SQLite/PostgreSQL, PyTorch + Torchvision untuk pelatihan M
 ## 1. Menjalankan (tanpa training dulu)
 
 ```bash
-git clone https://github.com/itsnai/TANGGUH.AI.git && cd TANGGUH.AI
+git clone https://github.com/irhamnurhakimm14-stack/TANGGUH.AI.git && cd TANGGUH.AI
 python -m venv .venv
 .venv\Scripts\activate          # Windows   (Mac/Linux: source .venv/bin/activate)
 pip install -r requirements.txt
@@ -155,7 +157,7 @@ Aplikasi TANGGUH.AI telah dilengkapi konfigurasi serverless Vercel (`vercel.json
 5. Bila `DATABASE_URL` tidak disetel, aplikasi otomatis memakai SQLite lokal (`data/tangguh.sqlite3`).
 
 ### Deploy ke Vercel
-1. Hubungkan repository GitHub ini (`https://github.com/itsnai/TANGGUH.AI`) ke akun [Vercel](https://vercel.com).
+1. Hubungkan repository GitHub ini (`https://github.com/irhamnurhakimm14-stack/TANGGUH.AI`) ke akun [Vercel](https://vercel.com).
 2. Di Vercel, framework otomatis mendeteksi konfigurasi `vercel.json` (`@vercel/python`).
 3. Seluruh navigasi internal antar halaman terhubung mulus tanpa error 404 melalui URL rewrite.
 

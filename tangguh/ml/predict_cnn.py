@@ -85,11 +85,11 @@ def model_available() -> bool:
 def get_model_info() -> dict:
     loaded = _load()
     if loaded is None:
-        return {"status": "unavailable", "name": loaded["model_name"], "classes": []}
+        return {"status": "unavailable", "name": MODEL_NAME, "classes": []}
     return {
         "status": "ready",
-        "name": MODEL_NAME,
-        "architecture": loaded["metadata"].get("architecture", "MobileNetV2"),
+        "name": loaded["model_name"],
+        "architecture": loaded["metadata"].get("architecture", "CNN"),
         "classes": loaded["classes"],
         "class_count": len(loaded["classes"]),
         "input_size": loaded["size"],
@@ -105,13 +105,19 @@ def _unavailable(note: str, status: str = "model_tidak_tersedia") -> dict:
         "probs": {},
         "classes": [],
         "note": note,
-        "model_name": loaded["model_name"],
+        "model_name": MODEL_NAME,
     }
 
 
 def _preprocess(image: Image.Image, bundle: dict) -> np.ndarray:
     image = ImageOps.exif_transpose(image).convert("RGB")
-    image = image.resize((bundle["size"], bundle["size"]), Image.Resampling.BILINEAR)
+    image = ImageOps.pad(
+        image,
+        (bundle["size"], bundle["size"]),
+        method=Image.Resampling.LANCZOS,
+        color=(128, 128, 128),
+        centering=(0.5, 0.5),
+    )
     array = np.asarray(image, dtype=np.float32) / 255.0
     array = (array - bundle["mean"]) / bundle["std"]
     return np.transpose(array, (2, 0, 1))[None, ...].astype(np.float32)

@@ -11,7 +11,7 @@ from PIL import Image, ImageOps
 
 from .. import config
 
-MODEL_NAME = "MobileNetV2 CNN (dataset Solok V3)"
+MODEL_NAME = "CNN Solok V3 (ONNX)"
 DEFAULT_SIZE = 224
 DEFAULT_MEAN = (0.485, 0.456, 0.406)
 DEFAULT_STD = (0.229, 0.224, 0.225)
@@ -24,7 +24,7 @@ def _load():
     """Load the exported ONNX model once per server worker."""
     model_path = Path(getattr(
         config, "CNN_MODEL_PATH",
-        config.MODEL_DIR / "solok_v3_cnn" / "damage_mobilenetv2.onnx"
+        config.MODEL_DIR / "solok_v3_cnn_v2" / "damage_cnn_best.onnx"
     ))
     if not model_path.is_file():
         return None
@@ -72,6 +72,7 @@ def _load():
             "mean": mean.reshape(1, 1, 3),
             "std": std.reshape(1, 1, 3),
             "metadata": metadata,
+            "model_name": str(metadata.get("model_name", MODEL_NAME)),
         }
     except Exception:
         return None
@@ -84,7 +85,7 @@ def model_available() -> bool:
 def get_model_info() -> dict:
     loaded = _load()
     if loaded is None:
-        return {"status": "unavailable", "name": MODEL_NAME, "classes": []}
+        return {"status": "unavailable", "name": loaded["model_name"], "classes": []}
     return {
         "status": "ready",
         "name": MODEL_NAME,
@@ -104,7 +105,7 @@ def _unavailable(note: str, status: str = "model_tidak_tersedia") -> dict:
         "probs": {},
         "classes": [],
         "note": note,
-        "model_name": MODEL_NAME,
+        "model_name": loaded["model_name"],
     }
 
 
@@ -161,7 +162,7 @@ def predict_image_bytes(data: bytes | bytearray | None) -> dict:
         confidence = float(probabilities[index])
         status = "ok" if confidence >= CONFIDENCE_MIN else "tidak_yakin"
         note = (
-            "Rekomendasi awal MobileNetV2 CNN berdasarkan tiga kelas dataset Solok V3. "
+            "Rekomendasi awal CNN berdasarkan tiga kelas dataset Solok V3. "
             "Skor softmax adalah tingkat keyakinan internal model, bukan probabilitas "
             "terkalibrasi atau penetapan resmi kondisi bangunan. Verifikator tetap "
             "menetapkan keputusan akhir."
@@ -175,7 +176,7 @@ def predict_image_bytes(data: bytes | bytearray | None) -> dict:
             "probs": {name: float(value) for name, value in zip(classes, probabilities)},
             "classes": classes,
             "note": note,
-            "model_name": MODEL_NAME,
+            "model_name": bundle["model_name"],
         }
     except Exception as exc:
         return _unavailable(

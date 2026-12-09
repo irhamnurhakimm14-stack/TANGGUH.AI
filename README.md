@@ -67,6 +67,22 @@ Keluaran pelatihan meliputi `damage_mobilenetv2.onnx`, `classes.json`, `metadata
 
 Skor softmax digunakan sebagai sinyal untuk meminta pemeriksaan manual; skor tersebut bukan probabilitas yang sudah terkalibrasi. CNN tetap hanya memberi rekomendasi awal, bukan keputusan resmi tingkat kerusakan.
 
+## 3A. Eksperimen optimasi CNN Solok V3 (disarankan)
+
+Untuk eksperimen optimasi lanjutan, gunakan notebook notebooks/optimize_solok_v3_cnn.ipynb dan skrip tangguh/ml/train_solok_v3_v2.py.
+
+Perubahan metodologi dari baseline:
+- Memakai foto asli (images/) sebagai input utama; versi images_enhanced/ tetap tersedia untuk eksperimen pembanding.
+- Menggunakan split manifest hasil eksperimen pertama agar train/validation/test tetap identik dan tidak ada split_group yang berpindah antar-set.
+- Membandingkan EfficientNet-B0 dan MobileNetV3-Large, keduanya CNN pretrained ImageNet.
+- Menjaga rasio aspek gambar dengan square padding, bukan meregangkan objek ke persegi.
+- Sampling seimbang berdasarkan kelas sekaligus grup rumah agar grup dengan beberapa foto tidak mendominasi.
+- Memilih model berdasarkan macro-F1 validation; test set baru dievaluasi sekali setelah pemilihan model.
+
+Notebook meminta dua ZIP: dataset V3 bersih dan ZIP hasil training baseline (untuk membaca split_manifest.csv). Hasil akhir berada di models/solok_v3_cnn_v2/, termasuk damage_cnn_best.onnx, metadata, hasil evaluasi, confusion matrix, serta prediksi test.
+
+Jangan mengubah label atau memindahkan foto test ke train hanya untuk menaikkan angka. Jika performa masih rendah, lakukan audit label bersama petugas/ahli dan kumpulkan lebih banyak foto per kelas serta sumber bencana yang beragam. Tidak ada arsitektur atau jumlah epoch yang menjamin angka akurasi tertentu.
+
 ## 4. Gemini untuk ringkasan teks (opsional)
 
 Klasifikasi foto laporan menggunakan CNN MobileNetV2, bukan Gemini Vision. Gemini masih dapat dipakai untuk menyusun urutan/ringkasan naratif dari data laporan yang sudah terverifikasi. Untuk fitur ringkasan tersebut, buat API key di https://aistudio.google.com/apikey lalu isi `GEMINI_API_KEY` di `.env`. Jika key tidak tersedia atau kuota habis, aplikasi menggunakan ringkasan template.

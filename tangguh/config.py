@@ -52,9 +52,9 @@ CLIP_MODEL_PATH = MODEL_DIR / "clip_lr.joblib"
 CLIP_METRICS_PATH = MODEL_DIR / "metrics.json"
 MODEL_PATH = CLIP_MODEL_PATH
 CLASSES_PATH = MODEL_DIR / "classes.json"
-CNN_MODEL_PATH = MODEL_DIR / "solok_v3_cnn" / "damage_mobilenetv2.onnx"
-CNN_CLASSES_PATH = MODEL_DIR / "solok_v3_cnn" / "classes.json"
-CNN_METADATA_PATH = MODEL_DIR / "solok_v3_cnn" / "metadata.json"
+CNN_MODEL_PATH = MODEL_DIR / "solok_v3_cnn_v2" / "damage_cnn_best.onnx"
+CNN_CLASSES_PATH = MODEL_DIR / "solok_v3_cnn_v2" / "classes.json"
+CNN_METADATA_PATH = MODEL_DIR / "solok_v3_cnn_v2" / "metadata.json"
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")

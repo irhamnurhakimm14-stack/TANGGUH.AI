@@ -516,8 +516,11 @@ def main():
             name: {
                 "n": int((data["split"] == name).sum()),
                 "groups": int(data.loc[data["split"] == name, "split_group"].nunique()),
-                "class_counts": data.loc[data["split"] == name, "target"]
-                    .value_counts().reindex(CLASSES, fill_value=0).to_dict(),
+                "class_counts": {
+                    label: int(count)
+                    for label, count in data.loc[data["split"] == name, "target"]
+                        .value_counts().reindex(CLASSES, fill_value=0).to_dict().items()
+                },
             } for name in ("train", "validation", "test")
         },
         "group_overlap": False,

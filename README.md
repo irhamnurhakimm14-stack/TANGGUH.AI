@@ -171,7 +171,7 @@ Aplikasi TANGGUH.AI telah dilengkapi konfigurasi serverless Vercel (`vercel.json
 
 Alur aman: `main` selalu bisa jalan. Tiap orang bikin branch (`git checkout -b fitur-rules`), commit kecil, push, buka Pull Request, gabungkan setelah teman cek.
 **Jangan pernah commit** `data/raw/`, `.env`, `uploads/`, atau file `.sqlite3` (sudah di `.gitignore`).
-Jangan commit ZIP dataset atau foto mentah. Artefak `.onnx` yang dibutuhkan deployment harus berada pada `models/solok_v3_cnn/`.
+Jangan commit ZIP dataset atau foto mentah. Artefak `.onnx` yang dibutuhkan deployment harus berada pada `models/solok_v3_keras_onnx/` setelah parity check lulus.
 
 ## 7. Struktur
 
@@ -187,4 +187,4 @@ models/         (lokal) hasil training
 
 ## 3B. Ekspor model Keras Solok V3 ke ONNX
 
-Gunakan notebook `notebooks/convert_keras_solok_v3_to_onnx.ipynb` untuk mengonversi `TANGGUH_AI_CNN_Export.zip` menjadi bundle ONNX. Notebook memverifikasi parity Keras/ONNX dan menulis kontrak input/preprocessing, kelas, metadata, serta SHA-256. Model runtime ditempatkan di `models/solok_v3_keras_onnx/` setelah bundle diperiksa. Metrik OOF tidak boleh dianggap sebagai skor test independen dari model final tunggal. Lihat `docs/CNN_Keras_ONNX_Integration.md` untuk batas integrasi dan keselamatan branch.
+Gunakan notebook `notebooks/convert_keras_solok_v3_to_onnx.ipynb` untuk mengonversi `TANGGUH_AI_CNN_Export.zip` menjadi bundle ONNX. Notebook memakai Keras 3.15.1 dengan PyTorch backend, memverifikasi parity TensorFlow Keras ↔ PyTorch Keras ↔ ONNX Runtime, lalu menulis kontrak input/preprocessing, kelas, metadata, dan SHA-256. Model runtime ditempatkan di `models/solok_v3_keras_onnx/` setelah bundle diperiksa. Metrik OOF tidak boleh dianggap sebagai skor test independen dari model final tunggal. Lihat `docs/CNN_Keras_ONNX_Integration.md` untuk batas integrasi dan keselamatan branch.

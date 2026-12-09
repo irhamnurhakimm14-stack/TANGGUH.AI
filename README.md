@@ -42,7 +42,7 @@ python scripts/seed_db.py --file data/raw/DATA_BENCANA_LAMPIRAN_SK_KONFIRMASI.xl
 
 File yang dipakai:
 - Rule-Based: `DATA_BENCANA_LAMPIRAN_SK_KONFIRMASI.xlsx` (data utama), `data/rekap_solok_2025.csv` (rekap agregat, aman di-commit), `Hasil_Sandingan_Dukcapil_-_DPRKPP.xls` (pembanding NIK).
-- CNN: `REKAP_DATA_VERIFIKASI_4-6_JANUARI_2026_2.pdf` (train/val/test) dan `REKAPITULASI_DATA_BENCANA_AROSUKA...pdf` (uji eksternal).
+- CNN: `solok_dataset_colab_v3_bersih.zip` (manifest `labels.csv` dan foto pada `images_enhanced/`).
 
 ## 3. Dataset foto + training CNN
 
@@ -159,7 +159,7 @@ Jangan commit ZIP dataset atau foto mentah. Artefak `.onnx` yang dibutuhkan depl
 
 ```
 app/            Flask: routes + templates + css
-tangguh/        rules.py, batch.py, data_loader.py, db.py, llm.py, ml/{extract_dataset,train,predict}.py
+tangguh/        rules.py, batch.py, data_loader.py, db.py, llm.py, ml/{train_solok_v3,predict_cnn}.py
 scripts/        check_data.py, seed_db.py
 tests/          pytest
 data/raw/       (lokal) file asli;  data/rekap_solok_2025.csv rekap agregat

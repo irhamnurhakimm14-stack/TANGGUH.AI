@@ -181,3 +181,8 @@ tests/          pytest
 data/raw/       (lokal) file asli;  data/rekap_solok_2025.csv rekap agregat
 models/         (lokal) hasil training
 ```
+
+
+## 3B. Ekspor model Keras Solok V3 ke ONNX
+
+Gunakan notebook `notebooks/convert_keras_solok_v3_to_onnx.ipynb` untuk mengonversi `TANGGUH_AI_CNN_Export.zip` menjadi bundle ONNX. Notebook memverifikasi parity Keras/ONNX dan menulis kontrak input/preprocessing, kelas, metadata, serta SHA-256. Model runtime ditempatkan di `models/solok_v3_keras_onnx/` setelah bundle diperiksa. Metrik OOF tidak boleh dianggap sebagai skor test independen dari model final tunggal. Lihat `docs/CNN_Keras_ONNX_Integration.md` untuk batas integrasi dan keselamatan branch.

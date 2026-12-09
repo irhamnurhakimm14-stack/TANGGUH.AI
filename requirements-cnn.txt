@@ -1,0 +1,8 @@
+# Dependensi khusus pelatihan CNN MobileNetV2 dan ekspor ONNX.
+numpy>=1.26,<3
+pandas>=2.0,<3
+Pillow>=10,<13
+scikit-learn>=1.4,<2
+torch>=2.2
+torchvision>=0.17
+onnx>=1.15

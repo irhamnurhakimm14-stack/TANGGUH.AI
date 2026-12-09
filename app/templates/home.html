@@ -48,7 +48,7 @@
 <div><b>03. Petugas</b><br>Pemeriksaan awal &amp; teruskan ke admin</div>
 <div><b>04. Admin</b><br>Keputusan verifikasi akhir &amp; penanganan</div>
 </div>
-<p class="sub" style="margin-top:12px">Model AI: {% if ai_ready %}<span class="pill p-lolos">aktif (MobileNetV2 CNN)</span>{% else %}<span class="pill p-menunggu">belum tersedia (perlu pemasangan model)</span>{% endif %}</p></div>
+<p class="sub" style="margin-top:12px">Model AI: {% if ai_ready %}<span class="pill p-lolos">aktif (CNN terlatih)</span>{% else %}<span class="pill p-menunggu">belum tersedia (perlu pemasangan model)</span>{% endif %}</p></div>
 
 <div class="card"><h3 style="margin-top:0">Laporan terbaru</h3>
 {% for r in latest %}

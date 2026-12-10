@@ -6,12 +6,12 @@ Aplikasi web pendataan kerusakan rumah pascabencana (Kab. Solok) dengan tiga fun
 
 | Pendekatan | Modul | Fungsi |
 |---|---|---|
-| **Rule-Based** | `tangguh/rules.py`, `batch.py` | Cek kelengkapan, format NIK/KK/GPS, duplikasi, konsistensi, dan selisih rekap vs detail |
-| **Predictive** | `tangguh/ml/` | MobileNetV2 (transfer learning): foto → ringan / sedang / berat (rekomendasi awal) |
-| **Generative** | `tangguh/llm.py` | Ringkasan situasi dari data **terverifikasi** (Gemini gratis, angka dicek terhadap database) |
+| **Symbolic AI / Rule-Based Expert System** | `tangguh/knowledge_base.py`, `inference_engine.py`, `explanation_engine.py` | Aturan IF-THEN, inferensi fakta, prioritas aturan, jejak aturan, alasan, dan rekomendasi tindak lanjut |
+| **Predictive AI / CNN** | `tangguh/ml/predict_cnn.py` | MobileNetV2 ONNX: foto → Rusak Ringan / Sedang / Berat (rekomendasi awal) |
+| **Generative AI** | `tangguh/llm.py` | Ringkasan situasi dari data **terverifikasi**; fakta angka dirender dari database |
 
-Alur: Input laporan → Rule-Based → CNN → **verifikasi admin** → data terverifikasi → ringkasan LLM.
-AI hanya menyarankan; keputusan akhir selalu manusia.
+Alur: Input laporan → Rule-Based Expert System → CNN MobileNetV2 → **verifikasi petugas/admin** → data terverifikasi → ringkasan teks opsional.
+Expert System dan CNN hanya memberi temuan/rekomendasi; keputusan akhir selalu pada manusia.
 
 Stack: Python, Flask, SQLite/PostgreSQL, PyTorch + Torchvision untuk pelatihan MobileNetV2, ONNX Runtime untuk inferensi CNN, dan Gemini API opsional untuk ringkasan teks.
 
@@ -26,7 +26,7 @@ cp .env.example .env            # opsional: isi GEMINI_API_KEY
 python run.py                   # buka http://127.0.0.1:5000
 ```
 
-Aplikasi tetap jalan tanpa model CNN (kategori diisi manual) dan tanpa API key (ringkasan pakai template).
+Aplikasi tetap dapat dipakai tanpa artefak CNN dengan penilaian kategori secara manual. Tanpa API key Gemini, ringkasan teks menggunakan template.
 
 ## 2. Data
 
@@ -87,7 +87,7 @@ Jangan mengubah label atau memindahkan foto test ke train hanya untuk menaikkan 
 
 ## 4. Gemini untuk ringkasan teks (opsional)
 
-Klasifikasi foto laporan menggunakan CNN MobileNetV2, bukan Gemini Vision. Gemini masih dapat dipakai untuk menyusun urutan/ringkasan naratif dari data laporan yang sudah terverifikasi. Untuk fitur ringkasan tersebut, buat API key di https://aistudio.google.com/apikey lalu isi `GEMINI_API_KEY` di `.env`. Jika key tidak tersedia atau kuota habis, aplikasi menggunakan ringkasan template.
+Klasifikasi foto laporan dilakukan oleh CNN MobileNetV2 melalui ONNX Runtime. Gemini API hanya opsional untuk menyusun urutan/ringkasan naratif dari data laporan yang sudah terverifikasi. Untuk fitur ringkasan teks tersebut, buat API key di https://aistudio.google.com/apikey lalu isi `GEMINI_API_KEY` di `.env`. Jika key tidak tersedia atau kuota habis, aplikasi menggunakan ringkasan template.
 
 ## 5. Tes
 

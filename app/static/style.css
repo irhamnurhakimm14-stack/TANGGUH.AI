@@ -51,7 +51,10 @@ tr.row-alert td:first-child{border-left:5px solid #dc2626}tr.row-alert{backgroun
 .p-menunggu_pemeriksaan{background:#f3f4f6;color:#4b5563}
 .nav-login{background:#f0fdfa;border-color:#99f6e4 !important;color:var(--teal) !important;font-weight:600}
 .login-container{max-width:440px;width:100%;margin:0 auto}
-main.auth-page{display:flex;align-items:center;justify-content:center;min-height:100vh;width:100%;max-width:none;flex:none;padding:24px}
+main.auth-page{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;min-height:100vh;width:100%;max-width:none;flex:none;padding:24px}
+main.auth-page > .login-container{flex:0 1 440px;width:min(440px,100%);max-width:440px;margin:0 auto}
+main.auth-page > .flash{width:min(440px,100%);margin:0 auto 12px}
+main.auth-page > p{width:min(440px,100%);max-width:440px;margin:18px auto 0!important;text-align:center;line-height:1.5}
 @media(max-width:520px){main.auth-page{padding:16px}}
 .pwd-wrap{position:relative;display:flex;align-items:center}
 .pwd-wrap input{padding-right:75px}

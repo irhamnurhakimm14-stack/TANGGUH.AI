@@ -101,3 +101,27 @@ def test_softmax_output_is_not_softmaxed_twice():
     expected = np.asarray([[0.80, 0.15, 0.05]], dtype=np.float32)
     actual = predict_cnn._probabilities(expected, "softmax")
     assert np.allclose(actual, expected, atol=1e-7)
+
+
+def test_packaged_keras_onnx_metadata_contract():
+    import json
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    artifact_dir = repo_root / "models" / "solok_v3_keras_onnx"
+
+    classes = json.loads((artifact_dir / "classes.json").read_text(encoding="utf-8"))
+    metadata = json.loads((artifact_dir / "metadata.json").read_text(encoding="utf-8"))
+
+    assert classes == ["ringan", "sedang", "berat"]
+    assert metadata["input_shape"] == [None, 160, 256, 3]
+    assert metadata["input_layout"] == "NHWC"
+    assert metadata["color_order"] == "RGB"
+    assert metadata["input_dtype"] == "float32"
+    assert metadata["pixel_range"] == [0, 255]
+    assert metadata["preprocessing"]["normalization_mode"] == "none"
+    assert metadata["preprocessing"]["model_internal_rescaling"] == "x / 127.5 - 1"
+    assert metadata["output_activation"] == "softmax"
+    assert metadata["class_order"] == classes
+    assert metadata["test_time_augmentation"] == "none"
+

@@ -1,0 +1,1 @@
+aa0961bc3244b9424136b3a5d09e6f2432bc09bdaf9cd21cd88432f2fb11ee3f  damage_kerusakan_rumah.onnx

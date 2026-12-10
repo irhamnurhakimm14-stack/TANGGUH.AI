@@ -185,6 +185,10 @@ models/         (lokal) hasil training
 ```
 
 
-## 3B. Ekspor model Keras Solok V3 ke ONNX
+## 3B. Ekspor model MobileNetV2 Keras ke ONNX
 
-Gunakan notebook `notebooks/convert_keras_solok_v3_to_onnx.ipynb` untuk mengonversi `TANGGUH_AI_CNN_Export.zip` menjadi bundle ONNX. Notebook memakai Keras 3.15.1 dengan PyTorch backend, memverifikasi parity TensorFlow Keras ↔ PyTorch Keras ↔ ONNX Runtime, lalu menulis kontrak input/preprocessing, kelas, metadata, dan SHA-256. Model runtime ditempatkan di `models/solok_v3_keras_onnx/` setelah bundle diperiksa. Metrik OOF tidak boleh dianggap sebagai skor test independen dari model final tunggal. Lihat `docs/CNN_Keras_ONNX_Integration.md` untuk batas integrasi dan keselamatan branch.
+Model `model_kerusakan_rumah.keras` telah diekspor langsung dari TensorFlow 2.21.0 ke ONNX. Hasil parity ONNX Runtime yang dilaporkan pengguna pada 546 input menunjukkan maximum absolute error `1.9371509552001953e-06` dan mean absolute error `2.780390200597463e-07`, dengan toleransi `0.001` (PASS).
+
+Kontrak runtime berada di `models/solok_v3_keras_onnx/metadata.json` dan `classes.json`. Model menerima RGB NHWC `160×256×3`, float32 rentang 0–255; rescaling `x/127.5 - 1` sudah tertanam di dalam graph. Output berisi tiga probabilitas Softmax dengan urutan Rusak Ringan, Rusak Sedang, Rusak Berat. Tidak ada normalisasi ImageNet eksternal atau horizontal-flip TTA pada konfigurasi runtime ini.
+
+Artefak ONNX yang digunakan aplikasi harus bernama `damage_kerusakan_rumah.onnx` dan berada di `models/solok_v3_keras_onnx/`. Periksa checksum `model_sha256.txt` setelah file dipasang. Hasil parity mengukur kesetaraan numerik model, bukan akurasi klasifikasi; keputusan akhir tetap pada verifikator manusia. Lihat `docs/CNN_Keras_ONNX_Integration.md`.

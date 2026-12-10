@@ -22,3 +22,4 @@ models/solok_v3_keras_onnx/*
 !models/solok_v3_keras_onnx/README.md
 !models/solok_v3_keras_onnx/*.onnx
 !models/solok_v3_keras_onnx/*.json
+!models/solok_v3_keras_onnx/model_sha256.txt

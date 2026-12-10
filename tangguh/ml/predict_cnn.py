@@ -15,7 +15,7 @@ from PIL import Image, ImageOps
 
 from .. import config
 
-MODEL_NAME = "CNN MobileNetV2 Solok V3 (ONNX)"
+MODEL_NAME = "TANGGUH.AI MobileNetV2 (ONNX)"
 DEFAULT_SIZE = 224
 DEFAULT_MEAN = (0.485, 0.456, 0.406)
 DEFAULT_STD = (0.229, 0.224, 0.225)

@@ -2,8 +2,8 @@
 import json
 import os
 from collections import Counter
-import requests
 import time
+import requests
 from . import config
 
 KAT_LABEL={"ringan":"rusak ringan","sedang":"rusak sedang","berat":"rusak berat","hanyut":"hanyut/hilang"}
@@ -12,14 +12,18 @@ KAT_LABEL={"ringan":"rusak ringan","sedang":"rusak sedang","berat":"rusak berat"
 # Backoff singkat menjaga UX tetap responsif saat layanan AI sementara sibuk.
 RETRYABLE_HTTP_STATUS = {408, 425, 429, 500, 502, 503, 504}
 RETRY_BACKOFF_SECONDS = (1.0, 2.0)
+RETRY_TIMEOUT_SECONDS = 5
 
 
 def _post_with_retry(url, *, headers, json, timeout):
     """POST ke provider AI dengan retry terbatas untuk kegagalan sementara."""
     for attempt in range(len(RETRY_BACKOFF_SECONDS) + 1):
         try:
+            # Pertahankan timeout awal 15 detik; percobaan ulang lebih singkat
+            # agar total waktu tetap sesuai batas fungsi Vercel (30 detik).
+            attempt_timeout = timeout if attempt == 0 else min(timeout, RETRY_TIMEOUT_SECONDS)
             response = requests.post(
-                url, headers=headers, json=json, timeout=timeout
+                url, headers=headers, json=json, timeout=attempt_timeout
             )
             if (
                 response.status_code in RETRYABLE_HTTP_STATUS

@@ -3,9 +3,62 @@ import json
 import os
 from collections import Counter
 import requests
+import time
 from . import config
 
 KAT_LABEL={"ringan":"rusak ringan","sedang":"rusak sedang","berat":"rusak berat","hanyut":"hanyut/hilang"}
+
+# Dua retry setelah percobaan pertama (maksimal tiga request).
+# Backoff singkat menjaga UX tetap responsif saat layanan AI sementara sibuk.
+RETRYABLE_HTTP_STATUS = {408, 425, 429, 500, 502, 503, 504}
+RETRY_BACKOFF_SECONDS = (1.0, 2.0)
+
+
+def _post_with_retry(url, *, headers, json, timeout):
+    """POST ke provider AI dengan retry terbatas untuk kegagalan sementara."""
+    for attempt in range(len(RETRY_BACKOFF_SECONDS) + 1):
+        try:
+            response = requests.post(
+                url, headers=headers, json=json, timeout=timeout
+            )
+            if (
+                response.status_code in RETRYABLE_HTTP_STATUS
+                and attempt < len(RETRY_BACKOFF_SECONDS)
+            ):
+                time.sleep(RETRY_BACKOFF_SECONDS[attempt])
+                continue
+            response.raise_for_status()
+            return response
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt >= len(RETRY_BACKOFF_SECONDS):
+                raise
+            time.sleep(RETRY_BACKOFF_SECONDS[attempt])
+
+    # Seluruh jalur normal sudah return atau raise.
+    raise RuntimeError("Permintaan AI gagal setelah percobaan ulang.")
+
+
+def _http_failure_note(status):
+    """Pesan fallback yang mudah dipahami tanpa membocorkan detail provider."""
+    if status == 429:
+        return (
+            "Batas permintaan layanan AI sedang tercapai (HTTP 429). "
+            "Ringkasan template digunakan."
+        )
+    if status in {408, 500, 502, 503, 504}:
+        return (
+            f"Layanan AI sedang sibuk atau sementara tidak tersedia (HTTP {status}) "
+            "setelah beberapa percobaan. Ringkasan template digunakan."
+        )
+    if status in {401, 403}:
+        return (
+            f"Akses ke layanan AI ditolak (HTTP {status}). Periksa konfigurasi "
+            "API key atau izin layanan. Ringkasan template digunakan."
+        )
+    return (
+        f"Layanan AI gagal memproses permintaan (HTTP {status}). "
+        "Ringkasan template digunakan."
+    )
 
 def build_facts(reports):
     rows=[r for r in reports if r.get("status")=="terverifikasi" and not r.get("is_archived") and not r.get("duplikat_dari")]
@@ -74,17 +127,22 @@ def summarize(facts,caller=None,oidc_token=None):
         elif not config.GEMINI_API_KEY:
             token=(oidc_token or os.getenv("VERCEL_OIDC_TOKEN")) if os.getenv("TANGGUH_GATEWAY")=="1" else None
             if not token: return fail("API key belum tersedia; ringkasan template digunakan.")
-            r=requests.post("https://ai-gateway.vercel.sh/v1/chat/completions",headers={"Authorization":"Bearer "+token},json={"model":"google/gemini-3.1-flash-lite","messages":[{"role":"user","content":prompt}],"temperature":0,"max_tokens":512,"response_format":{"type":"json_object"}},timeout=15)
+            r=_post_with_retry("https://ai-gateway.vercel.sh/v1/chat/completions",headers={"Authorization":"Bearer "+token},json={"model":"google/gemini-3.1-flash-lite","messages":[{"role":"user","content":prompt}],"temperature":0,"max_tokens":512,"response_format":{"type":"json_object"}},timeout=15)
             r.raise_for_status(); raw=r.json()["choices"][0]["message"]["content"]
         else:
             url=f"https://generativelanguage.googleapis.com/v1beta/models/{config.GEMINI_MODEL}:generateContent"
-            r=requests.post(url,headers={"x-goog-api-key":config.GEMINI_API_KEY},json={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0,"responseMimeType":"application/json","maxOutputTokens":512}},timeout=15)
+            r=_post_with_retry(url,headers={"x-goog-api-key":config.GEMINI_API_KEY},json={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0,"responseMimeType":"application/json","maxOutputTokens":512}},timeout=15)
             r.raise_for_status(); raw=r.json()["candidates"][0]["content"]["parts"][0]["text"]
         order=_parse_plan(raw,n)
     except requests.HTTPError as e:
         status=e.response.status_code if e.response is not None else "unknown"
-        # Report status only; never expose upstream response, auth header, token or prompt.
-        return fail(f"Gemini API HTTP {status}; ringkasan template digunakan.")
+        # Jangan tampilkan response provider, header autentikasi, token, atau prompt.
+        return fail(_http_failure_note(status))
+    except (requests.ConnectionError, requests.Timeout):
+        return fail(
+            "Koneksi ke layanan AI gagal setelah beberapa percobaan. "
+            "Periksa koneksi server; ringkasan template digunakan."
+        )
     except Exception as e: return fail(f"Rencana Gemini gagal atau tidak valid ({type(e).__name__}); ringkasan template digunakan.")
     return {"text":template_summary(facts,order),"order":order,"source":"gemini","note":"Gemini menyusun urutan wilayah; fakta dirender dari database. Wajib tinjauan petugas."}
 

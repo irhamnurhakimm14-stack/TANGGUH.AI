@@ -79,6 +79,7 @@ def test_gemini_retry_503_then_success(monkeypatch):
     assert result["source"] == "gemini"
     assert len(calls) == 3
     assert delays == [1.0, 2.0]
+    assert [call[1]["timeout"] for call in calls] == [15, 5, 5]
 
 
 def test_gemini_retry_exhausted_uses_friendly_template_fallback(monkeypatch):

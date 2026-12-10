@@ -2,14 +2,12 @@
 
 ## Required runtime files
 
-Place these three files in this directory:
+The ONNX binary is stored at `models/damage_kerusakan_rumah.onnx`; the two contract files are stored in this directory:
 
-- `damage_kerusakan_rumah.onnx` — ONNX export of `model_kerusakan_rumah.keras`.
 - `classes.json` — ordered application labels: `ringan`, `sedang`, `berat`.
 - `metadata.json` — input, preprocessing, output, and validation contract.
 
-The application configuration already points to this directory and filename:
-`tangguh/config.py -> CNN_MODEL_PATH`.
+The application configuration points to `models/damage_kerusakan_rumah.onnx` for the ONNX binary and this directory for class and metadata files.
 
 ## Inference contract
 

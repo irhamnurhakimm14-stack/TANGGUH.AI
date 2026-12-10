@@ -47,7 +47,7 @@ CLASSES_PATH = MODEL_DIR / "classes.json"
 
 # CNN Solok V3 Keras-to-ONNX experiment artifact.
 CNN_ARTIFACT_DIR = MODEL_DIR / "solok_v3_keras_onnx"
-CNN_MODEL_PATH = CNN_ARTIFACT_DIR / "damage_kerusakan_rumah.onnx"
+CNN_MODEL_PATH = MODEL_DIR / "damage_kerusakan_rumah.onnx"
 CNN_CLASSES_PATH = CNN_ARTIFACT_DIR / "classes.json"
 CNN_METADATA_PATH = CNN_ARTIFACT_DIR / "metadata.json"
 

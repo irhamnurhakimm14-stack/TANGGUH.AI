@@ -4,9 +4,9 @@
 
 Aplikasi memuat model dari:
 
-`models/solok_v3_keras_onnx/damage_kerusakan_rumah.onnx`
+`models/damage_kerusakan_rumah.onnx`
 
-Artefak pendamping:
+Artefak pendamping (berada di `models/solok_v3_keras_onnx/`):
 
 - `classes.json`: daftar label internal yang berurutan, yaitu `ringan`, `sedang`, `berat`.
 - `metadata.json`: kontrak input, preprocessing, output, dan catatan validasi.

@@ -15,6 +15,7 @@ uploads/*
 models/*
 !models/.gitkeep
 !models/clip_lr.joblib
+!models/*.onnx
 !models/metrics.json
 # ONNX runtime artifact only after Keras/ONNX parity passes.
 !models/solok_v3_keras_onnx/

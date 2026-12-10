@@ -1,6 +1,6 @@
 <!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}TANGGUH.AI{% endblock %}</title><link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head><body>
-{% if request.endpoint == 'login' %}
+{% if request.endpoint in ('home', 'login') %}
 <main class="auth-page">
 {% else %}
 <header>

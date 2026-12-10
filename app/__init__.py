@@ -1357,9 +1357,14 @@ def create_app():
     @app.post("/laporan/<rid>/analisis-ai")
     @role_required("petugas", "admin")
     def reanalyze_report_ai(rid):
+        """Analisis ulang foto menggunakan Gemini Vision; CNN tetap menjadi model utama."""
         report = db.get_report(rid)
         if not report or report.get("status") == "draft":
             abort(404)
+        if not config.GEMINI_API_KEY:
+            flash("Gemini Vision belum dikonfigurasi pada environment ini. Rekomendasi CNN tetap tersimpan.", "error")
+            return redirect(url_for("detail", rid=rid))
+
         stored_photos = report.get("photos") or db.list_report_photos(rid)
         if not stored_photos and report.get("foto"):
             stored_photos = [{"id": None, "filename": report["foto"]}]
@@ -1368,7 +1373,50 @@ def create_app():
             flash("Laporan ini belum memiliki foto untuk dianalisis.", "error")
             return redirect(url_for("detail", rid=rid))
 
-        results, model_name = _classify_report_photo_files(filenames)
+        # Hanya byte foto yang dikirim ke Gemini; identitas dan data lokasi tidak disertakan.
+        results = [None] * len(filenames)
+        valid_positions = []
+        image_bytes = []
+        for index, filename in enumerate(filenames):
+            data = None
+            safe_name = secure_filename(Path(filename).name)
+            try:
+                if config.CLOUD_DB:
+                    data = cloud_db.load_photo(safe_name)
+                else:
+                    photo_path = config.UPLOAD_DIR / safe_name
+                    if photo_path.is_file():
+                        data = photo_path.read_bytes()
+            except Exception:
+                data = None
+
+            if data:
+                valid_positions.append(index)
+                image_bytes.append(data)
+            else:
+                results[index] = {
+                    "status": "error", "label": None, "confidence": None,
+                    "probs": {}, "classes": [],
+                    "note": "Foto tidak ditemukan di penyimpanan server.",
+                    "model_name": llm.MEDIC_MODEL_LABEL,
+                }
+
+        if image_bytes:
+            analysed = llm.analyze_damage_images(image_bytes)
+            for index, result in zip(valid_positions, analysed):
+                results[index] = result
+
+        results = [
+            result or {
+                "status": "error", "label": None, "confidence": None,
+                "probs": {}, "classes": [],
+                "note": "Foto tidak berhasil dianalisis.",
+                "model_name": llm.MEDIC_MODEL_LABEL,
+            }
+            for result in results
+        ]
+        model_name = llm.MEDIC_MODEL_LABEL
+
         for photo, result in zip(stored_photos, results):
             if photo.get("id"):
                 db.update_report_photo_ai(photo["id"], result.get("label"), result.get("confidence"))
@@ -1376,7 +1424,7 @@ def create_app():
         aggregate = photos.aggregate_ai_results(results, conf_min=predict_cnn.CONFIDENCE_MIN)
         note = _ai_notes(results)
         if results and not aggregate.get("kerusakan_ai") and not note:
-            note = "CNN belum memberikan rekomendasi dengan keyakinan yang cukup; periksa foto secara manual."
+            note = "Gemini Vision belum memberikan rekomendasi dengan keyakinan yang cukup; periksa foto secara manual."
         db.update_report_ai_result(
             rid, aggregate.get("kerusakan_ai"), aggregate.get("ai_confidence"),
             model_name, note,
@@ -1385,11 +1433,11 @@ def create_app():
         if aggregate.get("kerusakan_ai"):
             confidence = aggregate.get("ai_confidence")
             if confidence is not None and confidence < predict_cnn.CONFIDENCE_MIN:
-                flash("CNN memberikan rekomendasi awal dengan skor keyakinan rendah. Tetap periksa manual.", "warn")
+                flash("Gemini Vision memberikan rekomendasi awal dengan keyakinan rendah. Tetap periksa manual.", "warn")
             else:
-                flash("Analisis MobileNetV2 CNN selesai. Hasil tersimpan sebagai rekomendasi awal, bukan keputusan final.", "ok")
+                flash("Analisis ulang Gemini Vision selesai. Hasil tersimpan sebagai rekomendasi alternatif, bukan keputusan final.", "ok")
         else:
-            flash(note or "CNN belum memberikan rekomendasi. Foto tetap dapat dinilai manual.", "warn")
+            flash(note or "Gemini Vision belum memberikan rekomendasi. Foto tetap dapat dinilai manual.", "warn")
         return redirect(url_for("detail", rid=rid))
 
     @app.post("/laporan/<rid>/verifikasi")

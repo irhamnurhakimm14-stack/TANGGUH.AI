@@ -1,0 +1,50 @@
+{
+  "model_name": "TANGGUH.AI MobileNetV2 (ONNX)",
+  "architecture": "MobileNetV2",
+  "source_model": "model_kerusakan_rumah.keras",
+  "framework_export": "TensorFlow 2.21.0 -> ONNX",
+  "model_file": "damage_kerusakan_rumah.onnx",
+  "input_shape": [
+    null,
+    160,
+    256,
+    3
+  ],
+  "input_layout": "NHWC",
+  "color_order": "RGB",
+  "input_dtype": "float32",
+  "pixel_range": [
+    0,
+    255
+  ],
+  "preprocessing": {
+    "resize": {
+      "height": 160,
+      "width": 256,
+      "method": "tf_bilinear"
+    },
+    "normalization_mode": "none",
+    "model_internal_rescaling": "x / 127.5 - 1"
+  },
+  "output_shape": [
+    null,
+    3
+  ],
+  "output_activation": "softmax",
+  "class_order": [
+    "ringan",
+    "sedang",
+    "berat"
+  ],
+  "test_time_augmentation": "none",
+  "validation": {
+    "reference_framework": "TensorFlow 2.21.0",
+    "sample_count": 546,
+    "max_absolute_error": 0.0000019371509552001953,
+    "mean_absolute_error": 2.780390200597463e-7,
+    "tolerance": 0.001,
+    "result": "PASS",
+    "source_note": "Reported from the user's Google Colab run; not independently rerun by the repository integration."
+  },
+  "usage_note": "CNN output is an initial recommendation only. Final damage classification remains subject to human verification."
+}

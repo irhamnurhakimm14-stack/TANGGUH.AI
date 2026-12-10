@@ -25,7 +25,7 @@ from werkzeug.utils import secure_filename
 import re
 from flask import g
 from tangguh import config, db, llm, photos, rules, bantuan_rules, cloud_db, demo_state
-from tangguh.ml import predict
+from tangguh.ml import predict_cnn
 
 ALLOWED_EXT = photos.ALLOWED_EXT
 KABUPATEN = "Nasional / Seluruh Indonesia"
@@ -187,7 +187,8 @@ def create_app():
     @app.get('/health')
     def health():
         token = request.headers.get('x-vercel-oidc-token') if config.IS_VERCEL else None
-        status = {'status':'ok','demo':config.DEMO_MODE,'database':'postgresql' if config.CLOUD_DB else 'sqlite','visual_ai':'gemini_vision' if (config.IS_VERCEL or config.CLOUD_DB) and config.GEMINI_API_KEY else ('local' if not config.IS_VERCEL else 'manual'),'gemini_configured':bool(config.GEMINI_API_KEY)}
+        cnn_ready = predict_cnn.model_available()
+        status = {'status':'ok','demo':config.DEMO_MODE,'database':'postgresql' if config.CLOUD_DB else 'sqlite','visual_ai':'cnn' if cnn_ready else 'manual','cnn_model_ready':cnn_ready,'gemini_configured':bool(config.GEMINI_API_KEY)}
         # Smoke check only in protected synthetic preview; cached per instance.
         if config.DEMO_MODE and session.get('role')=='admin' and request.args.get('check')=='llm':
             if gateway_probe['result'] is None or time.monotonic()-gateway_probe['at']>300:
@@ -204,57 +205,32 @@ def create_app():
         return redirect(request.referrer or url_for("new_report")), 413
 
     def _classify_report_photo_files(filenames):
-        """Klasifikasikan foto laporan: Gemini Vision di cloud, CLIP lokal di desktop."""
+        """Klasifikasikan semua foto menggunakan CNN MobileNetV2 (ONNX), di cloud maupun lokal."""
         names = [secure_filename(Path(name).name) for name in filenames if name]
-        if config.IS_VERCEL or config.CLOUD_DB:
-            if not config.GEMINI_API_KEY:
-                unavailable = {
-                    "status": "model_tidak_tersedia", "label": None, "confidence": None,
-                    "note": "GEMINI_API_KEY belum tersedia pada environment server.",
-                    "model_name": llm.MEDIC_MODEL_LABEL,
-                }
-                return [dict(unavailable) for _ in names], llm.MEDIC_MODEL_LABEL
-
-            byte_list = []
-            positions = []
-            results = [None] * len(names)
-            for idx, filename in enumerate(names):
-                data = None
-                try:
-                    if config.CLOUD_DB:
-                        data = cloud_db.load_photo(filename)
-                    else:
-                        path = config.UPLOAD_DIR / filename
-                        if path.is_file():
-                            data = path.read_bytes()
-                except Exception:
-                    data = None
-                if data:
-                    positions.append(idx)
-                    byte_list.append(data)
-                else:
-                    results[idx] = {
-                        "status": "error", "label": None, "confidence": None,
-                        "note": "Foto tidak ditemukan di penyimpanan server.",
-                        "model_name": llm.MEDIC_MODEL_LABEL,
-                    }
-
-            if byte_list:
-                analysed = llm.analyze_damage_images(byte_list)
-                for idx, result in zip(positions, analysed):
-                    results[idx] = result
-            return [
-                result or {
-                    "status": "error", "label": None, "confidence": None,
-                    "note": "Foto tidak berhasil dianalisis.", "model_name": llm.MEDIC_MODEL_LABEL,
-                } for result in results
-            ], llm.MEDIC_MODEL_LABEL
-
-        local_results = []
+        results = []
         for filename in names:
-            local_results.append(predict.predict_image(config.UPLOAD_DIR / filename))
-        model_name = "CLIP Vision Transformer (model lokal)" if local_results else None
-        return local_results, model_name
+            data = None
+            try:
+                if config.CLOUD_DB:
+                    data = cloud_db.load_photo(filename)
+                else:
+                    path = config.UPLOAD_DIR / filename
+                    if path.is_file():
+                        data = path.read_bytes()
+            except Exception:
+                data = None
+
+            if not data:
+                results.append({
+                    "status": "error", "label": None, "confidence": None,
+                    "probs": {}, "classes": [],
+                    "note": "Foto tidak ditemukan di penyimpanan server.",
+                    "model_name": predict_cnn.MODEL_NAME,
+                })
+            else:
+                results.append(predict_cnn.predict_image_bytes(data))
+
+        return results, predict_cnn.MODEL_NAME
 
     def _ai_notes(results):
         notes = []
@@ -381,7 +357,7 @@ def create_app():
     @app.get("/beranda")
     def beranda():
         return render_template("home.html", c=db.counts(), latest=db.list_reports(limit=4),
-                               ai_ready=not config.IS_VERCEL and predict.model_available())
+                               ai_ready=predict_cnn.model_available())
 
     # ---------------------------------------------------------------- Autentikasi (Multi-Role)
     @app.route("/login", methods=["GET", "POST"])
@@ -1232,7 +1208,7 @@ def create_app():
                 "ref_id": None,
             })
 
-        # Analisis AI setiap foto: Gemini Vision di Vercel/PostgreSQL, CLIP hanya untuk lokal.
+        # Analisis semua foto menggunakan MobileNetV2 CNN (ONNX), termasuk di cloud.
         all_photo_names = (
             [ep["filename"] for ep in existing_photos]
             + [item["filename"] for item in saved_new]
@@ -1241,12 +1217,12 @@ def create_app():
         n_existing = len(existing_photos)
         existing_ai_results = list(zip(existing_photos, all_ai_results[:n_existing]))
         new_ai_results = list(zip(saved_new, all_ai_results[n_existing:]))
-        agg = photos.aggregate_ai_results(all_ai_results, conf_min=predict.CONFIDENCE_MIN)
+        agg = photos.aggregate_ai_results(all_ai_results, conf_min=predict_cnn.CONFIDENCE_MIN)
 
         if agg["tidak_yakin"] or (all_ai_results and not agg["kerusakan_ai"]):
             issues.append(rules.issue(
                 "AI_TIDAK_YAKIN", "warning", "foto",
-                "Gemini belum dapat memberikan rekomendasi yang cukup yakin; periksa foto secara manual."
+                "CNN belum memberikan rekomendasi dengan keyakinan yang cukup; periksa foto secara manual."
             ))
         if agg["tidak_konsisten"]:
             labels_txt = ", ".join(kat_label(lb) for lb in agg["labels_found"])
@@ -1384,10 +1360,6 @@ def create_app():
         report = db.get_report(rid)
         if not report or report.get("status") == "draft":
             abort(404)
-        if not config.GEMINI_API_KEY and (config.IS_VERCEL or config.CLOUD_DB):
-            flash("Gemini API Key belum tersedia pada environment Production.", "error")
-            return redirect(url_for("detail", rid=rid))
-
         stored_photos = report.get("photos") or db.list_report_photos(rid)
         if not stored_photos and report.get("foto"):
             stored_photos = [{"id": None, "filename": report["foto"]}]
@@ -1401,10 +1373,10 @@ def create_app():
             if photo.get("id"):
                 db.update_report_photo_ai(photo["id"], result.get("label"), result.get("confidence"))
 
-        aggregate = photos.aggregate_ai_results(results, conf_min=predict.CONFIDENCE_MIN)
+        aggregate = photos.aggregate_ai_results(results, conf_min=predict_cnn.CONFIDENCE_MIN)
         note = _ai_notes(results)
         if results and not aggregate.get("kerusakan_ai") and not note:
-            note = "Gemini belum dapat memberikan rekomendasi yang cukup yakin; periksa foto secara manual."
+            note = "CNN belum memberikan rekomendasi dengan keyakinan yang cukup; periksa foto secara manual."
         db.update_report_ai_result(
             rid, aggregate.get("kerusakan_ai"), aggregate.get("ai_confidence"),
             model_name, note,
@@ -1412,12 +1384,12 @@ def create_app():
 
         if aggregate.get("kerusakan_ai"):
             confidence = aggregate.get("ai_confidence")
-            if confidence is not None and confidence < predict.CONFIDENCE_MIN:
-                flash("Gemini memberikan rekomendasi awal dengan keyakinan rendah. Tetap periksa manual.", "warn")
+            if confidence is not None and confidence < predict_cnn.CONFIDENCE_MIN:
+                flash("CNN memberikan rekomendasi awal dengan skor keyakinan rendah. Tetap periksa manual.", "warn")
             else:
-                flash("Analisis Gemini Vision selesai. Hasil tersimpan sebagai rekomendasi awal, bukan keputusan final.", "ok")
+                flash("Analisis MobileNetV2 CNN selesai. Hasil tersimpan sebagai rekomendasi awal, bukan keputusan final.", "ok")
         else:
-            flash(note or "Gemini belum memberikan rekomendasi. Foto tetap dapat dinilai manual.", "warn")
+            flash(note or "CNN belum memberikan rekomendasi. Foto tetap dapat dinilai manual.", "warn")
         return redirect(url_for("detail", rid=rid))
 
     @app.post("/laporan/<rid>/verifikasi")

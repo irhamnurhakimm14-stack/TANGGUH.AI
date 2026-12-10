@@ -1,0 +1,7 @@
+# Colab sudah menyediakan torch/torchvision; jangan upgrade keduanya tanpa kebutuhan.
+numpy>=1.26,<3
+pandas>=2.0,<3
+Pillow>=10,<13
+scikit-learn>=1.4,<2
+onnx>=1.15
+onnxruntime>=1.18,<2

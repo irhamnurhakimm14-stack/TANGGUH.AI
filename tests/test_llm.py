@@ -82,8 +82,6 @@ def test_gemini_retry_503_then_success(monkeypatch):
 
 
 def test_gemini_retry_exhausted_uses_friendly_template_fallback(monkeypatch):
-    import requests
-
     facts = llm.build_facts(REPORTS)
     monkeypatch.setattr(llm.config, "GEMINI_API_KEY", "test-key")
     calls = []

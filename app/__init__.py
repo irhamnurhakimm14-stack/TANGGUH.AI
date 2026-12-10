@@ -3,6 +3,8 @@ import sys
 import os
 import time
 import uuid
+import math
+from datetime import date
 from io import BytesIO
 from urllib.parse import urlsplit
 from functools import wraps
@@ -181,12 +183,14 @@ def create_app():
 
     @app.get('/health')
     def health():
-        token = request.headers.get('x-vercel-oidc-token') if config.IS_VERCEL else None
-        status = {'status':'ok','demo':config.DEMO_MODE,'database':'postgresql' if config.CLOUD_DB else 'sqlite','visual_ai':'manual' if config.IS_VERCEL else 'local','gemini_configured':bool(config.GEMINI_API_KEY) or bool(os.getenv('TANGGUH_GATEWAY')=='1' and (token or os.getenv('VERCEL_OIDC_TOKEN')))}
+        # OIDC credentials are server-managed by Vercel; never trust a client-supplied header as a token.
+        token = os.getenv('VERCEL_OIDC_TOKEN') if config.IS_VERCEL else None
+        vision_configured = bool(config.GEMINI_API_KEY) or bool(os.getenv('TANGGUH_GATEWAY') == '1' and token)
+        status = {'status':'ok','demo':config.DEMO_MODE,'database':'postgresql' if config.CLOUD_DB else 'sqlite','visual_ai':'gemini_vision' if config.IS_VERCEL and vision_configured else ('local_model' if not config.IS_VERCEL else 'manual'),'gemini_configured':vision_configured}
         # Smoke check only in protected synthetic preview; cached per instance.
         if config.DEMO_MODE and session.get('role')=='admin' and request.args.get('check')=='llm':
             if gateway_probe['result'] is None or time.monotonic()-gateway_probe['at']>300:
-                result=llm.summarize(llm.build_facts(db.list_reports()),oidc_token=token)
+                result=llm.summarize(llm.build_facts(db.list_reports()))
                 gateway_probe.update(at=time.monotonic(),result={'source':result['source'],'note':result['note']})
             status['llm_probe']=gateway_probe['result']
         if config.DEMO_MODE and request.args.get('check')=='demo':
@@ -445,6 +449,133 @@ def create_app():
         return render_template("admin_dashboard.html", rows=rows, tab=tab, c=c,
                                refs=refs, urgent=urgent, dups=dups)
 
+    # ---------------------------------------------------------- Monitoring Bantuan
+    AID_SOURCES = {"pemerintah", "non_pemerintah"}
+    AID_TYPES = {
+        "logistik_pangan", "air_bersih", "obat_obatan", "pakaian_perlengkapan",
+        "bahan_bangunan", "dana_tunai", "layanan_evakuasi", "lainnya",
+    }
+    AID_UNITS = {"paket", "unit", "kg", "liter", "rupiah", "orang", "lainnya"}
+    AID_STATUSES = {"direncanakan", "dalam_proses", "selesai"}
+    AID_FILTERS = {"semua", "menunggu", "terverifikasi", "ditolak"}
+
+    def _render_aid_monitoring(form_data=None, status_filter=None, status_code=200):
+        all_records = db.list_aid_distributions()
+        stats = {
+            "total": len(all_records),
+            "menunggu": sum(1 for r in all_records if r["status_verifikasi"] == "menunggu"),
+            "terverifikasi": sum(1 for r in all_records if r["status_verifikasi"] == "terverifikasi"),
+            "ditolak": sum(1 for r in all_records if r["status_verifikasi"] == "ditolak"),
+            "selesai": sum(1 for r in all_records
+                           if r["status_verifikasi"] == "terverifikasi"
+                           and r["status_penyaluran"] == "selesai"),
+        }
+        selected = status_filter or request.args.get("status", "semua")
+        if selected not in AID_FILTERS:
+            selected = "semua"
+        records = all_records if selected == "semua" else [
+            r for r in all_records if r["status_verifikasi"] == selected
+        ]
+        return render_template(
+            "monitoring_bantuan.html",
+            records=records, stats=stats, status_filter=selected,
+            today=date.today().isoformat(), form_data=form_data or {},
+        ), status_code
+
+    @app.route("/monitoring-bantuan", methods=["GET", "POST"])
+    @role_required("petugas", "admin")
+    def monitoring_bantuan():
+        if request.method == "POST":
+            data = {
+                "sumber": (request.form.get("sumber") or "").strip(),
+                "nama_sumber": (request.form.get("nama_sumber") or "").strip(),
+                "jenis_bantuan": (request.form.get("jenis_bantuan") or "").strip(),
+                "jumlah_raw": (request.form.get("jumlah") or "").strip(),
+                "satuan": (request.form.get("satuan") or "").strip(),
+                "provinsi": (request.form.get("provinsi") or "").strip(),
+                "kabupaten": (request.form.get("kabupaten") or "").strip(),
+                "kecamatan": (request.form.get("kecamatan") or "").strip(),
+                "desa": (request.form.get("desa") or "").strip(),
+                "tanggal_penyaluran": (request.form.get("tanggal_penyaluran") or "").strip(),
+                "status_penyaluran": (request.form.get("status_penyaluran") or "").strip(),
+                "catatan": (request.form.get("catatan") or "").strip(),
+            }
+            error = None
+            try:
+                jumlah = float(data["jumlah_raw"])
+                if not math.isfinite(jumlah) or jumlah <= 0 or jumlah > 1_000_000_000_000:
+                    raise ValueError
+            except ValueError:
+                jumlah = None
+                error = "Jumlah bantuan harus berupa angka lebih besar dari 0."
+            try:
+                date.fromisoformat(data["tanggal_penyaluran"])
+            except ValueError:
+                error = error or "Tanggal penyaluran tidak valid."
+
+            if data["sumber"] not in AID_SOURCES:
+                error = error or "Pilih sumber bantuan yang valid."
+            if not data["nama_sumber"] or len(data["nama_sumber"]) > 120:
+                error = error or "Nama instansi/organisasi wajib diisi (maksimal 120 karakter)."
+            if data["jenis_bantuan"] not in AID_TYPES:
+                error = error or "Pilih jenis bantuan yang valid."
+            if data["satuan"] not in AID_UNITS:
+                error = error or "Pilih satuan jumlah bantuan yang valid."
+            if not data["provinsi"] or not data["kabupaten"]:
+                error = error or "Provinsi dan kabupaten/kota wajib diisi."
+            if any(len(data[k]) > 100 for k in ("provinsi", "kabupaten", "kecamatan", "desa")):
+                error = error or "Isian wilayah maksimal 100 karakter."
+            if len(data["catatan"]) > 1000:
+                error = error or "Catatan maksimal 1.000 karakter."
+            if data["status_penyaluran"] not in AID_STATUSES:
+                error = error or "Pilih status penyaluran yang valid."
+
+            if error:
+                flash(error, "error")
+                return _render_aid_monitoring(data, status_code=400)
+
+            data["jumlah"] = jumlah
+            aid_id = db.create_aid_distribution(
+                data, session.get("nama") or session.get("username") or "pengguna"
+            )
+            flash(
+                f"Catatan bantuan {aid_id} tersimpan dan menunggu verifikasi administrator.",
+                "ok",
+            )
+            return redirect(url_for("monitoring_bantuan"))
+
+        return _render_aid_monitoring()
+
+    @app.post("/monitoring-bantuan/<aid_id>/verifikasi")
+    @role_required("admin")
+    def verify_aid_distribution(aid_id):
+        decision = (request.form.get("keputusan") or "").strip()
+        if decision not in ("terverifikasi", "ditolak"):
+            abort(400)
+        note = (request.form.get("catatan_verifikasi") or "").strip()[:1000]
+        updated = db.review_aid_distribution(
+            aid_id, decision, session.get("nama") or session.get("username") or "admin", note
+        )
+        if not updated:
+            flash("Catatan tidak ditemukan atau sudah pernah diproses.", "error")
+        else:
+            message = "diverifikasi" if decision == "terverifikasi" else "ditolak"
+            flash(f"Catatan bantuan {aid_id} berhasil {message}.", "ok")
+        return redirect(url_for("monitoring_bantuan"))
+
+    @app.post("/monitoring-bantuan/<aid_id>/status")
+    @role_required("petugas", "admin")
+    def update_aid_status(aid_id):
+        status = (request.form.get("status_penyaluran") or "").strip()
+        if status not in AID_STATUSES:
+            abort(400)
+        updated = db.update_aid_distribution_status(aid_id, status)
+        if not updated:
+            flash("Status hanya dapat diperbarui untuk bantuan yang sudah diverifikasi admin.", "error")
+        else:
+            flash(f"Progres penyaluran bantuan {aid_id} berhasil diperbarui.", "ok")
+        return redirect(url_for("monitoring_bantuan"))
+
     # ---------------------------------------------------------------- input + draft
     def _save_photo(draft):
         """Kembalikan (nama_file, pesan_error). Foto draft lama dipertahankan bila tidak ada foto baru."""
@@ -470,6 +601,16 @@ def create_app():
                 foto_name = f"{uuid.uuid4().hex}{ext}"
                 file.save(config.UPLOAD_DIR / secure_filename(foto_name))
         return foto_name, None
+
+    def _load_photo_bytes(foto_name):
+        """Membaca foto dari Neon atau disk lokal untuk inferensi visual."""
+        if not foto_name:
+            return None
+        safe_name = secure_filename(foto_name)
+        if config.CLOUD_DB:
+            return cloud_db.load_photo(safe_name)
+        path = config.UPLOAD_DIR / safe_name
+        return path.read_bytes() if path.is_file() else None
 
     @app.route("/laporan/baru", methods=["GET", "POST"])
     def new_report():
@@ -540,12 +681,36 @@ def create_app():
             "foto": "Foto kerusakan"
         }
         issues = rules.validate_record(rec, existing=db.list_reports(), required=required)
-        ai = predict.predict_image(config.UPLOAD_DIR / foto_name) if foto_name and not config.IS_VERCEL and not config.CLOUD_DB else None
-        if ai and ai["status"] == "tidak_yakin":
-            issues.append(rules.issue("AI_TIDAK_YAKIN", "warning", "foto",
-                                      "AI tidak yakin dengan klasifikasi foto ini; periksa manual."))
-        rec["kerusakan_ai"] = ai["label"] if ai else None
-        rec["ai_confidence"] = ai["confidence"] if ai else None
+        ai = None
+        if foto_name:
+            try:
+                if config.IS_VERCEL or config.CLOUD_DB:
+                    # Cloud inference reads the exact image persisted in Neon; no identity fields are sent.
+                    photo_bytes = _load_photo_bytes(foto_name)
+                    ai = llm.analyze_damage_image(
+                        photo_bytes,
+                    )
+                else:
+                    ai = predict.predict_image(config.UPLOAD_DIR / foto_name)
+                    if ai.get("status") == "model_tidak_tersedia" and config.GEMINI_API_KEY:
+                        photo_bytes = _load_photo_bytes(foto_name)
+                        ai = llm.analyze_damage_image(photo_bytes)
+            except Exception as exc:
+                ai = {
+                    "status": "error", "label": None, "confidence": None,
+                    "model_name": "Analisis visual AI",
+                    "note": f"Analisis foto tidak berhasil ({type(exc).__name__}); foto tetap diperiksa manual.",
+                }
+
+        if ai and ai.get("status") != "ok":
+            issues.append(rules.issue(
+                "AI_TIDAK_YAKIN", "warning", "foto",
+                ai.get("note") or "AI belum dapat memberi rekomendasi yang cukup meyakinkan; periksa manual."
+            ))
+        rec["kerusakan_ai"] = ai.get("label") if ai else None
+        rec["ai_confidence"] = ai.get("confidence") if ai else None
+        rec["ai_model"] = (ai.get("model_name") or ("Model visi komputer lokal" if not config.IS_VERCEL else "Gemini Vision")) if ai else None
+        rec["ai_note"] = ai.get("note") if ai else None
         rstatus = rules.status_from_issues(issues)
         if draft:
             db.update_report(draft["id"], rec, issues, rstatus, "menunggu")
@@ -789,9 +954,10 @@ def create_app():
         return render_template("review.html", rows=rows, st=st, c=c, refs=refs, urgent=urgent, dups=dups)
 
     @app.route("/ringkasan", methods=["GET", "POST"])
+    @role_required("admin")
     def summary():
         facts = llm.build_facts(db.list_reports())
-        result = llm.summarize(facts, oidc_token=request.headers.get("x-vercel-oidc-token") if config.IS_VERCEL else None) if request.method == "POST" else None
+        result = llm.summarize(facts) if request.method == "POST" else None
         return render_template("summary.html", facts=facts, result=result, kab=KABUPATEN)
 
     @app.get("/panduan")

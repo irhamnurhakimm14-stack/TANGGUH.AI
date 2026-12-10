@@ -34,3 +34,50 @@ def test_llm_error_fallback():
     def boom(p):
         raise TimeoutError()
     assert llm.summarize(llm.build_facts(REPORTS), caller=boom)["source"] == "template"
+
+
+def test_visual_json_rejects_duplicate_keys():
+    import pytest
+    with pytest.raises(ValueError):
+        llm._parse_model_json('{"damage_severity":"mild","damage_severity":"severe"}')
+
+
+def test_visual_json_rejects_non_finite_confidence():
+    import pytest
+    payload = {
+        "damage_severity": "mild",
+        "relevant_structure_visible": True,
+        "confidence": float("nan"),
+    }
+    with pytest.raises(ValueError):
+        llm.normalise_medic_severity(payload)
+
+
+def test_visual_json_requires_exact_json_object():
+    import pytest
+    with pytest.raises(Exception):
+        llm._parse_model_json('Hasil analisis: {"damage_severity":"mild"}')
+
+
+def test_gateway_403_payment_verification_message_is_actionable():
+    class FakeResponse:
+        status_code = 403
+        def json(self):
+            return {"error": {"code": "customer_verification_required",
+                              "message": "Add a credit card to use free AI Gateway credit."}}
+
+    note = llm._safe_ai_http_error_note(FakeResponse(), service="Vercel AI Gateway")
+    assert "metode pembayaran" in note.lower()
+    assert "AI Gateway" in note
+    assert "credit card" not in note.lower()
+
+
+def test_gateway_403_generic_message_does_not_leak_upstream_body():
+    class FakeResponse:
+        status_code = 403
+        def json(self):
+            return {"error": {"message": "private upstream details and token=secret"}}
+
+    note = llm._safe_ai_http_error_note(FakeResponse(), service="Vercel AI Gateway")
+    assert "HTTP 403" in note
+    assert "secret" not in note

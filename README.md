@@ -1,17 +1,19 @@
 # TANGGUH.AI
 
-Aplikasi web pendataan kerusakan rumah pascabencana (Kab. Solok) dengan tiga fungsi AI:
+Aplikasi web pendataan kerusakan rumah pascabencana dengan validasi simbolik, analisis foto, dan ringkasan berbantuan AI:
 
 | Pendekatan | Modul | Fungsi |
 |---|---|---|
-| **Rule-Based** | `tangguh/rules.py`, `batch.py` | Cek kelengkapan, format NIK/KK/GPS, duplikasi, konsistensi, dan selisih rekap vs detail |
-| **Predictive** | `tangguh/ml/` | MobileNetV2 (transfer learning): foto → ringan / sedang / berat (rekomendasi awal) |
+| **Symbolic AI / Expert System** | `tangguh/knowledge_base.py`, `inference_engine.py`, `explanation_engine.py` | Knowledge Base IF-THEN, inferensi fakta, prioritas aturan, penjelasan alasan dan rekomendasi |
+| **Visual AI** | `tangguh/ml/predict.py`, `tangguh/llm.py` | Lokal: model CLIP+LR bila artefak dan dependensi tersedia. Vercel Preview: Gemini Vision dengan taksonomi severity MEDIC sebagai referensi (rekomendasi awal, bukan CNN fine-tuned MEDIC). |
 | **Generative** | `tangguh/llm.py` | Ringkasan situasi dari data **terverifikasi** (Gemini gratis, angka dicek terhadap database) |
 
-Alur: Input laporan → Rule-Based → CNN → **verifikasi admin** → data terverifikasi → ringkasan LLM.
-AI hanya menyarankan; keputusan akhir selalu manusia.
+Alur: Input laporan → Expert System (validasi aturan) + Visual AI (rekomendasi foto) → **verifikasi petugas/admin** → data terverifikasi → ringkasan LLM.
+Expert System dan model visual hanya memberi temuan/rekomendasi; keputusan akhir selalu manusia.
 
-Stack gratis: Python, Flask, SQLite (satu file, tanpa instal), Gemini API free tier, TensorFlow/Keras.
+Dokumentasi arsitektur expert system: `docs/RULE_BASED_EXPERT_SYSTEM.md`.
+
+Stack: Python, Flask, SQLite untuk lokal, PostgreSQL Neon untuk cloud, Gemini API atau Vercel AI Gateway. Visual AI hanya memberi rekomendasi; keputusan akhir tetap manusia.
 
 ## 1. Menjalankan (tanpa training dulu)
 
@@ -24,7 +26,7 @@ cp .env.example .env            # opsional: isi GEMINI_API_KEY
 python run.py                   # buka http://127.0.0.1:5000
 ```
 
-Aplikasi tetap jalan tanpa model CNN (kategori diisi manual) dan tanpa API key (ringkasan pakai template).
+Aplikasi tetap dapat dipakai tanpa layanan Visual AI; petugas/admin menentukan kategori secara manual. Di Vercel, analisis foto memakai Gemini Vision melalui AI Gateway bila OIDC tersedia.
 
 ## 2. Data
 
@@ -44,35 +46,40 @@ File yang dipakai:
 - Rule-Based: `DATA_BENCANA_LAMPIRAN_SK_KONFIRMASI.xlsx` (data utama), `data/rekap_solok_2025.csv` (rekap agregat, aman di-commit), `Hasil_Sandingan_Dukcapil_-_DPRKPP.xls` (pembanding NIK).
 - CNN: `REKAP_DATA_VERIFIKASI_4-6_JANUARI_2026_2.pdf` (train/val/test) dan `REKAPITULASI_DATA_BENCANA_AROSUKA...pdf` (uji eksternal).
 
-## 3. Dataset foto + training CNN
+## 3. Dataset lokal dan model CLIP
 
 ```bash
-pip install -r requirements-ml.txt            # TensorFlow (berat; boleh di Google Colab)
-python -m tangguh.ml.extract_dataset          # PDF -> data/dataset/<kelas>/*.jpg + manifest.csv
-# PERIKSA MANUAL isi data/dataset/ringan|sedang|berat: buang foto bukan rumah (mis. foto bantuan) & label janggal
-python -m tangguh.ml.train                    # -> models/damage_mobilenetv2.keras, classes.json, metrics.json
-python run.py                                 # model otomatis terpakai bila file ada di models/
+pip install -r requirements-local.txt
+# Artefak CLIP+Logistic Regression disimpan di models/clip_lr.joblib.
+# Dependensi CLIP/Transformers hanya untuk inferensi lokal; jangan dipasang ke Vercel tanpa mengukur ukuran bundle/runtime.
+python run.py
 ```
 
-Di Google Colab: buka `notebooks/train_colab.ipynb` (Runtime → GPU). Setelah selesai, unduh `models/` dan taruh di folder `models/` lokal.
+Model CLIP lokal yang ada menggunakan dua kelas rekomendasi (Ringan vs Sedang/Berat). Model ini tidak menentukan keputusan akhir.
 
-Catatan jujur tentang datanya: dari kedua PDF hanya ± 276 foto berlabel RR/RS/RB (± 151 ringan, 55 sedang, 70 berat); kelas sedang paling sedikit.
-Akurasi akan terbatas, jadi laporkan **confusion matrix & per-kelas recall** (bukan hanya akurasi) di presentasi dan jelaskan CNN sebagai rekomendasi awal.
-Split dilakukan **per rumah** agar tidak bocor. Foto yang labelnya HANYUT/TRD tidak dipakai.
+## 4. Dataset MEDIC
 
-## 4. Gemini gratis
+Notebook training resmi: `notebooks/train_medic_colab.ipynb`. Notebook mengunduh `QCRI/MEDIC` dari Hugging Face dan memakai split train/dev/test yang disediakan dataset, dengan tiga label severity: `little_or_none`, `mild`, dan `severe`. `little_or_none` tidak otomatis dipetakan ke Rusak Ringan karena dapat berarti tidak ada kerusakan; hasil tersebut meminta verifikasi manual. `mild` dan `severe` hanya dipetakan secara perkiraan ke Sedang dan Berat.
+
+**Penting tentang ZIP foto yang dikirim untuk proyek:** arsip berisi 119 file JPG tanpa berkas label/annotations. Karena tidak ada label yang bisa dipasangkan secara terverifikasi, foto tersebut tidak digunakan untuk supervised training. Notebook memakai data resmi MEDIC yang memiliki label.
+
+MEDIC mencakup beragam bencana dan objek, bukan hanya rumah di Indonesia. Hasil training lintas sumber hanya rekomendasi awal; evaluasi eksternal pada foto bangunan Indonesia tetap diperlukan. Lisensi MEDIC CC BY-NC-SA 4.0 membatasi penggunaan ke non-komersial dan memerlukan atribusi.
+
+Catatan integrasi: Vercel Preview saat ini menganalisis foto menggunakan Gemini Vision dengan taksonomi MEDIC sebagai referensi prompt. Itu **bukan** model CNN yang sudah di-fine-tune dari ZIP pengguna atau dari notebook di atas. Hasil CNN baru dapat menggantikannya setelah training benar-benar dijalankan, dievaluasi, dan artefak model dipasang pada runtime inferensi yang sesuai.
+
+## 5. Gemini / AI Gateway
 
 Buat API key di https://aistudio.google.com/apikey → isi `GEMINI_API_KEY` di `.env`.
 Nama model di `GEMINI_MODEL` bisa berubah; bila error 404, cek nama model terbaru di dokumentasi Gemini.
 Jika gagal/kuota habis, aplikasi otomatis memakai ringkasan template.
 
-## 5. Tes
+## 6. Tes
 
 ```bash
 python -m pytest -q
 ```
 
-## 6. Pembagian kerja bertiga + alur GitHub
+## 7. Pembagian kerja bertiga + alur GitHub
 
 | Orang | Tanggung jawab | File utama |
 |---|---|---|
@@ -84,7 +91,7 @@ Alur aman: `main` selalu bisa jalan. Tiap orang bikin branch (`git checkout -b f
 **Jangan pernah commit** `data/raw/`, `.env`, `uploads/`, atau file `.sqlite3` (sudah di `.gitignore`).
 Model `.keras` jangan di repo; simpan di Google Drive.
 
-## 7. Struktur
+## 8. Struktur
 
 ```
 app/            Flask: routes + templates + css

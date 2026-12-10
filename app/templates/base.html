@@ -27,6 +27,9 @@
 {% endif %}
 <a href="/laporan/baru" class="{{ 'on' if p=='/laporan/baru' }}">Input Laporan</a>
 <a href="/verifikasi" class="{{ 'on' if p.startswith('/verifikasi') or (p.startswith('/laporan/T') and not p.startswith('/petugas')) }}">Verifikasi &amp; Rekap</a>
+{% if user_role in ('admin', 'petugas') %}
+<a href="/monitoring-bantuan" class="{{ 'on' if p.startswith('/monitoring-bantuan') }}">Monitoring Bantuan</a>
+{% endif %}
 <a href="/draft" class="{{ 'on' if p.startswith('/draft') }}">Draft{% if draft_count %} <span class="pill p-menunggu">{{ draft_count }}</span>{% endif %}</a>
 <a href="/ringkasan" class="{{ 'on' if p=='/ringkasan' }}">Ringkasan AI</a>
 <a href="/panduan" class="{{ 'on' if p=='/panduan' }}">Panduan</a>
